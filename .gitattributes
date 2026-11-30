@@ -1,0 +1,23 @@
+# Normalize line endings to LF across platforms
+* text=auto eol=lf
+
+# Preserve patch files verbatim (SHA-256 verified)
+*.patch -text
+
+# Binary assets
+*.png binary
+*.ico binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.zip binary
+*.wasm binary
+*.exe binary
+*.dll binary
+*.so binary
+*.dylib binary
+*.syso binary

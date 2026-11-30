@@ -1,0 +1,40 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.x"
+          cache: true
+      - name: Download dependencies
+        run: go mod download
+      - name: Formatting
+        run: test -z "$(gofmt -l $(find . -name '*.go' -not -path './vendor/*'))"
+      - name: Vet
+        run: go vet ./...
+      - name: Staticcheck
+        run: |
+          go install honnef.co/go/tools/cmd/staticcheck@v0.7.0
+          "$(go env GOPATH)/bin/staticcheck" ./...
+      - name: Tests
+        run: go test ./...
+      - name: Race tests
+        run: go test -race ./...
+      - name: Linux builds
+        run: |
+          GOOS=linux GOARCH=amd64 go build -buildvcs=false ./cmd/dexus
+      - name: Windows builds
+        run: |
+          mkdir -p build
+          GOOS=windows GOARCH=amd64 go build -buildvcs=false -o build/dexus.exe ./cmd/dexus

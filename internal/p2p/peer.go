@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Quardexus
+
+package p2p
+
+import (
+	"sync"
+	"time"
+)
+
+// PeerInfo is the serializable view of a known p2p node.
+type PeerInfo struct {
+	NodeID     string    `json:"node_id"`
+	SessionID  string    `json:"session_id,omitempty"`
+	Name       string    `json:"name,omitempty"`
+	ListenURLs []string  `json:"listen_urls,omitempty"`
+	Channels   []string  `json:"channels,omitempty"`
+	Features   []string  `json:"features,omitempty"`
+	LastSeen   time.Time `json:"last_seen,omitempty"`
+	Connected  bool      `json:"connected"`
+	Transport  string    `json:"transport,omitempty"`
+	RemoteAddr string    `json:"remote_addr,omitempty"`
+}
+
+// Peer tracks one active or recently known remote node.
+type Peer struct {
+	mu sync.RWMutex
+
+	info PeerInfo
+	conn Conn
+}
+
+func NewPeer(info PeerInfo, conn Conn) *Peer {
+	info.LastSeen = time.Now().UTC()
+	info.Connected = conn != nil
+	if conn != nil {
+		info.Transport = conn.Transport()
+		info.RemoteAddr = conn.RemoteAddr()
+	}
+	return &Peer{info: info, conn: conn}
+}
+
+func (p *Peer) Info() PeerInfo {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.info
+}
+
+func (p *Peer) Touch() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.info.LastSeen = time.Now().UTC()
+}
+
+func (p *Peer) Conn() Conn {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.conn
+}
+
+func (p *Peer) Close() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.info.Connected = false
+	if p.conn == nil {
+		return nil
+	}
+	err := p.conn.Close()
+	p.conn = nil
+	return err
+}

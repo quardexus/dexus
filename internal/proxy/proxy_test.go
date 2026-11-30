@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Quardexus
+
+package proxy
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/quardexus/dexus/internal/modules"
+)
+
+// fakeLocator reports a single module as running on port.
+type fakeLocator struct {
+	name   string
+	port   int
+	status modules.ModuleStatus
+}
+
+func (f fakeLocator) GetModuleStatus(name string) (*modules.ModuleSnapshot, error) {
+	if name != f.name {
+		return nil, fmt.Errorf("module %s not found", name)
+	}
+	status := f.status
+	if status == "" {
+		status = modules.StatusRunning
+	}
+	return &modules.ModuleSnapshot{Name: name, Status: status, Port: f.port}, nil
+}
+
+func TestStartingModuleIsNotProxied(t *testing.T) {
+	module, seen := startModule(t)
+	proxy := &Proxy{moduleManager: fakeLocator{name: "demo", port: modulePort(t, module), status: modules.StatusStarting}}
+	w := httptest.NewRecorder()
+	proxy.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/demo/api/data", nil))
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "starting") {
+		t.Fatalf("starting module response: %d %s", w.Code, w.Body.String())
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("proxied requests before readiness: %v", *seen)
+	}
+}
+
+// startModule serves the contract control channel plus one ordinary route,
+// recording every path it is asked for.
+func startModule(t *testing.T) (*httptest.Server, *[]string) {
+	t.Helper()
+	var seen []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/_dexus/init", func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.URL.Path)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	})
+	mux.HandleFunc("/api/data", func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.URL.Path)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	return server, &seen
+}
+
+func modulePort(t *testing.T, server *httptest.Server) int {
+	t.Helper()
+	parsed, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("parse module URL: %v", err)
+	}
+	port, err := strconv.Atoi(parsed.Port())
+	if err != nil {
+		t.Fatalf("parse module port: %v", err)
+	}
+	return port
+}
+
+// TestControlChannelReachableOnlyDirectly pins the split the engine relies on:
+// initModule talks to http://localhost:{port}/_dexus/init itself, so the
+// contract handshake keeps working while the gateway refuses to forward it.
+func TestControlChannelReachableOnlyDirectly(t *testing.T) {
+	module, seen := startModule(t)
+	proxy := &Proxy{moduleManager: fakeLocator{name: "demo", port: modulePort(t, module)}}
+
+	// The engine's own direct call, exactly as internal/modules performs it.
+	direct, err := http.Post(module.URL+"/_dexus/init", "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatalf("direct init call: %v", err)
+	}
+	defer direct.Body.Close()
+	if direct.StatusCode != http.StatusOK {
+		t.Fatalf("direct init call: got %d, want %d", direct.StatusCode, http.StatusOK)
+	}
+	if len(*seen) != 1 || (*seen)[0] != "/_dexus/init" {
+		t.Fatalf("module did not observe the direct init call: %v", *seen)
+	}
+
+	// The same handshake through the gateway must not reach the module.
+	res := httptest.NewRecorder()
+	proxy.ServeHTTP(res, httptest.NewRequest(http.MethodPost, "/v1/demo/_dexus/init", strings.NewReader("{}")))
+	if res.Code != http.StatusNotFound {
+		t.Fatalf("proxied init call: got %d, want %d", res.Code, http.StatusNotFound)
+	}
+	if len(*seen) != 1 {
+		t.Fatalf("proxy forwarded the control channel to the module: %v", *seen)
+	}
+
+	// A regular module route still proxies, proving the module is reachable and
+	// only the control namespace is refused.
+	res = httptest.NewRecorder()
+	proxy.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/v1/demo/api/data", nil))
+	if res.Code != http.StatusOK {
+		t.Fatalf("proxied module route: got %d, want %d", res.Code, http.StatusOK)
+	}
+	if len(*seen) != 2 || (*seen)[1] != "/api/data" {
+		t.Fatalf("module did not observe the proxied route: %v", *seen)
+	}
+}
+
+// TestProxyRejectsControlNamespaceVariants covers the spellings a module router
+// would still accept once forwarded.
+func TestProxyRejectsControlNamespaceVariants(t *testing.T) {
+	module, seen := startModule(t)
+	proxy := &Proxy{moduleManager: fakeLocator{name: "demo", port: modulePort(t, module)}}
+
+	for _, target := range []string{
+		"/v1/demo/_dexus/init",
+		"/v1/demo/_dexus",
+		"/v1/demo/_DEXUS/init",
+		"/v1/demo/_Dexus/Init",
+		"/v1/demo//_dexus/init",
+		"/v1/demo/api/../_dexus/init",
+		"/v1/demo/%5Fdexus/init",
+		"/v1/demo/_dexus/anything/else",
+	} {
+		res := httptest.NewRecorder()
+		proxy.ServeHTTP(res, httptest.NewRequest(http.MethodPost, target, strings.NewReader("{}")))
+		if res.Code != http.StatusNotFound {
+			t.Fatalf("%s: got %d, want %d", target, res.Code, http.StatusNotFound)
+		}
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("control-channel requests reached the module: %v", *seen)
+	}
+
+	// An unknown module answers 404 as well, so a probe cannot tell from the
+	// status whether the module or only the channel is missing.
+	res := httptest.NewRecorder()
+	proxy.ServeHTTP(res, httptest.NewRequest(http.MethodPost, "/v1/absent/_dexus/init", strings.NewReader("{}")))
+	if res.Code != http.StatusNotFound {
+		t.Fatalf("unknown module: got %d, want %d", res.Code, http.StatusNotFound)
+	}
+}
+
+// TestProxyAllowsSimilarModulePaths guards against over-blocking: only the
+// module-root control namespace is reserved.
+func TestProxyAllowsSimilarModulePaths(t *testing.T) {
+	if isControlPath([]string{}) {
+		t.Fatal("empty path treated as control channel")
+	}
+	for _, segments := range [][]string{
+		{"_dexusx", "init"},
+		{"api", "_dexus", "init"},
+		{"dexus", "init"},
+		{"_dexus.", "init"},
+	} {
+		if isControlPath(segments) {
+			t.Fatalf("%v treated as control channel", segments)
+		}
+	}
+}

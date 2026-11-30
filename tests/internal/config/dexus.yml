@@ -1,0 +1,9 @@
+server:
+    port: 33787
+    internal_port_range:
+        start: 34000
+        end: 34999
+modules:
+    - name: media-manager
+      command: ./modules/media-manager
+      autostart: true

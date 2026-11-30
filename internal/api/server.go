@@ -1,0 +1,480 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Quardexus
+
+// Package api implements the Dexus HTTP gateway: info/modules/p2p routes and
+// the reverse-proxy fallback that forwards /v1/{module}/... to running modules.
+package api
+
+import (
+	"context"
+	"crypto/subtle"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/quardexus/dexus/internal/config"
+	"github.com/quardexus/dexus/internal/modules"
+	"github.com/quardexus/dexus/internal/p2p"
+	"github.com/quardexus/dexus/internal/proxy"
+	"github.com/quardexus/dexus/internal/version"
+)
+
+type Server struct {
+	config        *config.Config
+	router        *gin.Engine
+	moduleManager *modules.Manager
+	proxy         *proxy.Proxy
+	p2pMu         sync.Mutex
+	p2pConfig     p2p.NodeConfig
+	p2pNode       *p2p.Node
+}
+
+type InfoResponse struct {
+	Name      string     `json:"name"`
+	Version   string     `json:"version"`
+	Status    string     `json:"status"`
+	Timestamp time.Time  `json:"timestamp"`
+	System    SystemInfo `json:"system"`
+}
+
+type SystemInfo struct {
+	OS           string `json:"os"`
+	Architecture string `json:"architecture"`
+	GoVersion    string `json:"go_version"`
+	Port         int    `json:"port"`
+	ModuleCount  int    `json:"module_count"`
+}
+
+type ModuleResponse struct {
+	Name       string                 `json:"name"`
+	Status     string                 `json:"status"`
+	Port       int                    `json:"port,omitempty"`
+	PID        int                    `json:"pid,omitempty"`
+	StartTime  *time.Time             `json:"start_time,omitempty"`
+	LastError  string                 `json:"last_error,omitempty"`
+	Parameters map[string]interface{} `json:"parameters,omitempty"`
+}
+
+type ModuleActionRequest struct {
+	Action string `json:"action"`
+}
+
+type AutostartRequest struct {
+	Autostart bool `json:"autostart"`
+}
+
+func NewServer(cfg *config.Config) *Server {
+	gin.SetMode(gin.ReleaseMode)
+
+	moduleManager := modules.NewManager(cfg)
+	proxyHandler := proxy.NewProxy(moduleManager)
+
+	router := gin.New()
+	router.Use(gin.Logger())
+	router.Use(gin.Recovery())
+	loopbackOnly := cfg.Server.IsLoopback()
+	router.Use(adminAuth(cfg.Server.AdminToken, !loopbackOnly, loopbackOnly))
+
+	// Setup P2P Node
+	p2pDataDir := strings.TrimSpace(cfg.Server.P2PDataDir)
+	if p2pDataDir == "" {
+		p2pDataDir = "dexus-data/p2p"
+	}
+	p2pCfg := p2p.NodeConfig{
+		DataDir:      p2pDataDir,
+		Name:         "dexus-node",
+		DexusVersion: version.GetVersion(),
+		ListenURLs:   []string{fmt.Sprintf("http://localhost:%d", cfg.Server.Port)},
+	}
+	server := &Server{
+		config:        cfg,
+		router:        router,
+		moduleManager: moduleManager,
+		proxy:         proxyHandler,
+		p2pConfig:     p2pCfg,
+	}
+
+	server.setupRoutes()
+
+	return server
+}
+
+func (s *Server) ensureP2PNode() (*p2p.Node, error) {
+	s.p2pMu.Lock()
+	defer s.p2pMu.Unlock()
+	if s.p2pNode != nil {
+		return s.p2pNode, nil
+	}
+	node, err := p2p.NewNode(s.p2pConfig)
+	if err != nil {
+		return nil, err
+	}
+	s.p2pNode = node
+	return node, nil
+}
+
+// StartAutoStart launches modules with autostart=true in the background.
+func (s *Server) StartAutoStart() {
+	go s.moduleManager.StartAutoStartModules()
+}
+
+// GetManager exposes the module manager for external consumers (e.g. TUI).
+func (s *Server) GetManager() *modules.Manager {
+	return s.moduleManager
+}
+
+func (s *Server) setupRoutes() {
+	v1 := s.router.Group("/v1")
+	{
+		v1.GET("/info", s.handleInfo)
+		v1.GET("/modules", s.handleListModules)
+		v1.POST("/modules/:name/start", s.handleStartModule)
+		v1.POST("/modules/:name/stop", s.handleStopModule)
+		v1.PUT("/modules/:name/autostart", s.handleModuleAutostart)
+
+		p2pGrp := v1.Group("/p2p")
+		{
+			p2pGrp.GET("/ws", s.handleP2PWS)
+			p2pGrp.GET("/status", s.handleP2PStatus)
+			p2pGrp.GET("/blobs/:sha256", s.handleP2PBlob)
+		}
+	}
+	s.router.GET("/health", s.handleHealth)
+	s.router.NoRoute(gin.WrapH(s.proxy))
+}
+
+// adminAuth guards the engine's own control plane. Everything else the router
+// serves stays out of scope on purpose:
+//   - /v1/{module}/... is reverse-proxied application traffic. Modules
+//     authenticate their own APIs, and requiring the gateway token here would
+//     reject every write an installed app makes through the gateway.
+//   - /v1/p2p/ws and /v1/p2p/blobs/... face remote peers, which cannot hold a
+//     local token; those channels authenticate with signed envelopes instead.
+//
+// protectReads additionally requires the token for control-plane reads. They
+// stay readable without it on loopback, where no cross-origin page can read the
+// response anyway (the control plane sends no CORS headers).
+func adminAuth(token string, protectReads bool, loopbackOnly bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		// Refused before the token question, and regardless of whether a token
+		// is configured: a page in the operator's browser can reach a loopback
+		// port, and multipart/form-data needs no preflight, so without this a
+		// visited web page could drive the control plane blind. Tools are
+		// unaffected — curl and the shell send neither header.
+		if adminControlRoute(c.Request.URL.Path) && !mutationFromBrowserAllowed(c.Request, loopbackOnly) {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
+				"error": "cross-document requests may not change engine state",
+			})
+			return
+		}
+		// An admin token is optional. Preserve the established local/API behavior
+		// when the operator has not configured one; setting DEXUS_ADMIN_TOKEN
+		// explicitly enables the gate below.
+		if token == "" {
+			c.Next()
+			return
+		}
+		if !adminControlRoute(c.Request.URL.Path) || c.Request.Method == http.MethodOptions {
+			c.Next()
+			return
+		}
+		if !protectReads && (c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead) {
+			c.Next()
+			return
+		}
+		supplied := strings.TrimPrefix(c.GetHeader("Authorization"), "Bearer ")
+		if len(supplied) != len(token) ||
+			subtle.ConstantTimeCompare([]byte(supplied), []byte(token)) != 1 {
+			c.Header("WWW-Authenticate", "Bearer")
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "admin authentication required"})
+			return
+		}
+		c.Next()
+	}
+}
+
+// mutationFromBrowserAllowed reports whether a state-changing control request
+// may proceed given where the browser says it came from.
+//
+// Reads are always allowed; only methods that change engine state are judged.
+// Sec-Fetch-Site is set by the browser and cannot be forged by page script, so
+// it decides when present: same-origin and none (address bar, a tool) pass,
+// while cross-site AND same-site are refused — loopback ports share a site, so
+// a page on another local port is same-site, not cross-site. When the header is
+// absent the request did not come from a browser at all, and then an Origin, if
+// any, must match the host being addressed.
+func mutationFromBrowserAllowed(r *http.Request, loopbackOnly bool) bool {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return true
+	}
+	switch strings.ToLower(r.Header.Get("Sec-Fetch-Site")) {
+	case "same-origin":
+		return !loopbackOnly || loopbackRequestHost(r.Host)
+	case "none":
+		return true
+	case "same-site", "cross-site":
+		return false
+	}
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
+		return true
+	}
+	if loopbackOnly && !loopbackRequestHost(r.Host) {
+		return false
+	}
+	parsed, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(parsed.Host, r.Host)
+}
+
+// loopbackRequestHost rejects a browser-controlled Host value that reached a
+// loopback listener through DNS rebinding. Command-line clients without browser
+// provenance headers keep their established behavior in the caller above.
+func loopbackRequestHost(hostPort string) bool {
+	host := hostPort
+	if splitHost, _, err := net.SplitHostPort(hostPort); err == nil {
+		host = splitHost
+	}
+	host = strings.TrimSuffix(strings.Trim(host, "[]"), ".")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// adminControlRoute reports whether path is served by the engine itself rather
+// than forwarded to a module.
+func adminControlRoute(path string) bool {
+	return path == "/v1/info" || path == "/v1/modules" || path == "/v1/p2p/status" ||
+		strings.HasPrefix(path, "/v1/modules/")
+}
+
+func (s *Server) handleInfo(c *gin.Context) {
+	modules := s.moduleManager.ListModules()
+
+	response := InfoResponse{
+		Name:      "Dexus",
+		Version:   version.GetVersion(),
+		Status:    "running",
+		Timestamp: time.Now(),
+		System: SystemInfo{
+			OS:           runtime.GOOS,
+			Architecture: runtime.GOARCH,
+			GoVersion:    runtime.Version(),
+			Port:         s.config.Server.Port,
+			ModuleCount:  len(modules),
+		},
+	}
+
+	c.JSON(http.StatusOK, response)
+}
+
+func (s *Server) handleListModules(c *gin.Context) {
+	modules := s.moduleManager.ListModules()
+	configModules := s.config.SnapshotModules()
+
+	result := make(map[string]ModuleResponse)
+
+	for _, configModule := range configModules {
+		moduleResp := ModuleResponse{
+			Name:       configModule.Name,
+			Status:     "stopped",
+			Parameters: configModule.Parameters,
+		}
+
+		if instance, exists := modules[configModule.Name]; exists {
+			moduleResp.Status = string(instance.Status)
+			moduleResp.Port = instance.Port
+			moduleResp.PID = instance.PID
+			moduleResp.StartTime = &instance.StartTime
+			moduleResp.LastError = instance.LastError
+		}
+
+		result[configModule.Name] = moduleResp
+	}
+
+	c.JSON(http.StatusOK, result)
+}
+
+func (s *Server) handleStartModule(c *gin.Context) {
+	name := c.Param("name")
+
+	// Handle the optional ?autostart=true|false query parameter.
+	if val := c.Query("autostart"); val != "" {
+		flag, err := strconv.ParseBool(val)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid autostart value"})
+			return
+		}
+		if err := s.config.UpdateModuleAutostart(name, flag); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+	}
+
+	if err := s.moduleManager.StartModule(name); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": fmt.Sprintf("Module %s start initiated", name)})
+}
+
+func (s *Server) handleStopModule(c *gin.Context) {
+	name := c.Param("name")
+
+	if err := s.moduleManager.StopModule(name); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"message": fmt.Sprintf("Module %s stopped", name)})
+}
+
+func (s *Server) handleModuleAutostart(c *gin.Context) {
+	name := c.Param("name")
+
+	var req AutostartRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request format"})
+		return
+	}
+
+	if err := s.config.UpdateModuleAutostart(name, req.Autostart); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message": fmt.Sprintf("Module %s autostart set to %v", name, req.Autostart),
+	})
+}
+
+func (s *Server) handleHealth(c *gin.Context) {
+	moduleMap := s.moduleManager.ListModules()
+	runningCount := 0
+
+	for _, instance := range moduleMap {
+		if instance.Status == modules.StatusRunning {
+			runningCount++
+		}
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"status":          "healthy",
+		"timestamp":       time.Now(),
+		"modules_total":   s.config.ModuleCount(),
+		"modules_running": runningCount,
+	})
+}
+
+func (s *Server) Start() error {
+	if err := s.config.Server.ValidateExposure(); err != nil {
+		return err
+	}
+	addr := s.config.Server.ListenAddress()
+	return s.router.Run(addr)
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.router.ServeHTTP(w, r)
+}
+
+func (s *Server) Shutdown() {
+	s.moduleManager.Shutdown()
+}
+
+func (s *Server) handleP2PStatus(c *gin.Context) {
+	node, err := s.ensureP2PNode()
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "P2P initialization failed"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"node_id":    node.ID(),
+		"session_id": node.SessionID(),
+		"peers":      node.Peers(),
+	})
+}
+
+func (s *Server) handleP2PBlob(c *gin.Context) {
+	node, err := s.ensureP2PNode()
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "P2P initialization failed"})
+		return
+	}
+	sha := c.Param("sha256")
+	node.BlobStore().ServeBlob(c.Writer, c.Request, sha)
+}
+
+func (s *Server) handleP2PWS(c *gin.Context) {
+	node, nodeErr := s.ensureP2PNode()
+	if nodeErr != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "P2P initialization failed"})
+		return
+	}
+
+	transport := p2p.NewWebSocketTransport()
+	conn, err := transport.Accept(c.Writer, c.Request)
+	if err != nil {
+		// Accept() already writes HTTP error status if needed
+		return
+	}
+
+	// Send our Hello right away
+	helloEnv, err := node.HelloEnvelope("*")
+	if err == nil {
+		_ = conn.Send(c.Request.Context(), *helloEnv)
+	}
+
+	// The first inbound message authenticates and binds this connection. No
+	// peer is visible and no other channel is routed before a signed hello.
+	helloCtx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+	first, err := conn.Receive(helloCtx)
+	cancel()
+	if err != nil || first.Type != p2p.TypeHello || first.Channel != p2p.ChannelControl ||
+		p2p.VerifyEnvelope(first, time.Now()) != nil {
+		_ = conn.Close()
+		return
+	}
+	var hello p2p.HelloPayload
+	if first.DecodePayload(&hello) != nil || hello.Protocol != p2p.ProtocolName ||
+		hello.ProtocolVersion != p2p.ProtocolVersion || hello.NodeID != first.From ||
+		hello.PublicKey != first.Pubkey || hello.SessionID == "" {
+		_ = conn.Close()
+		return
+	}
+	peer := p2p.NewPeer(p2p.PeerInfo{
+		NodeID: hello.NodeID, SessionID: hello.SessionID, Name: hello.Name,
+		ListenURLs: append([]string(nil), hello.ListenURLs...),
+		Channels:   append([]string(nil), hello.Channels...),
+		Features:   append([]string(nil), hello.Features...),
+		Connected:  true, RemoteAddr: c.Request.RemoteAddr, Transport: "websocket",
+	}, conn)
+	node.AddPeer(peer)
+
+	for {
+		env, err := conn.Receive(c.Request.Context())
+		if err != nil {
+			peer.Close()
+			break
+		}
+		if env.From != hello.NodeID || env.Pubkey != hello.PublicKey ||
+			p2p.VerifyEnvelope(env, time.Now()) != nil {
+			peer.Close()
+			break
+		}
+		peer.Touch()
+		node.HandleEnvelope(env)
+	}
+}

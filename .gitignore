@@ -1,0 +1,38 @@
+# Binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+/dexus
+/bin/
+
+# Test binary and coverage
+*.test
+*.out
+coverage.out
+coverage.html
+
+# Go workspace
+go.work
+go.work.sum
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Runtime data & local state
+dexus-data/
+/dexus.yml
+/dexus.secrets.json
+/dexus.log
+/logs/
+/tmp/
+/.dexus-locks/

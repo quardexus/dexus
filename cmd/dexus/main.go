@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Quardexus
+
+// Command dexus is the standalone Dexus API gateway with an optional
+// interactive TUI (it falls back to headless mode when no TTY is present).
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"golang.org/x/term"
+
+	"github.com/quardexus/dexus/consoleui"
+	"github.com/quardexus/dexus/internal/config"
+	"github.com/quardexus/dexus/internal/version"
+	dexussrv "github.com/quardexus/dexus/server"
+)
+
+type dynamicDateWriter struct {
+	w io.Writer
+}
+
+func (d *dynamicDateWriter) Write(p []byte) (int, error) {
+	timestamp := time.Now().Format("[2006-01-02 15:04:05]")
+	return d.w.Write([]byte(fmt.Sprintf("%s %s", timestamp, p)))
+}
+
+func main() {
+	configFile := flag.String("config", config.DefaultConfigFile, "Path to configuration file")
+	versionFlag := flag.Bool("version", false, "Print version and exit")
+	noTUI := flag.Bool("no-tui", false, "Disable interactive TUI (plain log output)")
+	flag.Parse()
+
+	if *versionFlag {
+		fmt.Println(version.FullInfo())
+		os.Exit(0)
+	}
+
+	fmt.Println("")
+	fmt.Println(version.Info())
+	fmt.Println("---------------------")
+
+	log.SetFlags(0)
+	log.SetOutput(&dynamicDateWriter{w: os.Stdout})
+
+	cfg, err := config.LoadFromFile(*configFile)
+	if err != nil {
+		log.Fatalf("Configuration loading error: %v", err)
+	}
+	if err := cfg.Server.ValidateExposure(); err != nil {
+		log.Fatalf("Unsafe server configuration: %v", err)
+	}
+
+	log.Printf("[INFO] Configuration loaded from %s. Found %d module(s).", *configFile, len(cfg.Modules))
+	for _, module := range cfg.Modules {
+		autostartStatus := "manual"
+		if module.Autostart {
+			autostartStatus = "autostart"
+		}
+		log.Printf("[INFO]   › %s (%s)", module.Name, autostartStatus)
+	}
+
+	// Detect whether to use interactive TUI: enabled when stdin is a terminal
+	// and --no-tui is not set.
+	useTUI := !*noTUI && term.IsTerminal(int(os.Stdin.Fd()))
+	if useTUI {
+		consoleui.EnableModuleEnvironment()
+	}
+
+	engine := dexussrv.New(cfg)
+
+	if useTUI {
+		// Silence Dexus own log output while TUI owns the screen.
+		engine.SetConsoleMode(true)
+		log.SetOutput(io.Discard)
+	}
+
+	// Start autostart modules after TUI mode is configured.
+	engine.StartAutoStart()
+
+	httpServer := &http.Server{
+		Addr:    cfg.Server.ListenAddress(),
+		Handler: engine,
+	}
+
+	go func() {
+		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			// Restore logging to stderr so the fatal error is visible.
+			log.SetOutput(os.Stderr)
+			log.Fatalf("Server startup error: %v", err)
+		}
+	}()
+
+	if useTUI {
+		if err := consoleui.Run(engine, consoleui.Options{Title: "Dexus", Version: version.GetVersion(), AltScreen: true}); err != nil {
+			fmt.Fprintf(os.Stderr, "TUI error: %v\n", err)
+		}
+		// TUI exited — restore logging and shut down.
+		log.SetOutput(os.Stdout)
+		doShutdown(engine, httpServer)
+	} else {
+		// Headless mode: wait for OS signal.
+		log.Printf("[INFO] Dexus API Gateway listening on %s", cfg.Server.ListenAddress())
+		log.Printf("[INFO] Tip: run without --no-tui in an interactive terminal for the TUI.")
+		quit := make(chan os.Signal, 1)
+		signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+		<-quit
+		doShutdown(engine, httpServer)
+	}
+}
+
+func doShutdown(engine *dexussrv.Server, httpServer *http.Server) {
+	log.Println("[INFO] Shutting down Dexus...")
+	engine.Shutdown()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := httpServer.Shutdown(ctx); err != nil {
+		log.Printf("[ERROR] Forced shutdown: %v", err)
+	}
+	log.Println("[INFO] Goodbye.")
+}

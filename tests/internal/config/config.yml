@@ -1,0 +1,17 @@
+server:
+    port: 33787
+    internal_start: 34000
+    internal_end: 34999
+modules:
+    - name: catalog
+      command: ./modules/catalog-example
+      autostart: true
+      parameters:
+        database_url: sqlite:///data/catalog.db
+        debug: false
+    - name: orders
+      command: python ./modules/orders-example/main.py
+      autostart: false
+      parameters:
+        cache_ttl: 3600
+        database_url: sqlite:///data/orders.db
