@@ -173,4 +173,58 @@ func TestProxyAllowsSimilarModulePaths(t *testing.T) {
 			t.Fatalf("%v treated as control channel", segments)
 		}
 	}
+	for _, segments := range [][]string{
+		{"\\_dexus", "init"},
+		{"api", "..\\_dexus", "init"},
+	} {
+		if !isControlPath(segments) {
+			t.Fatalf("%v bypassed backslash control channel guard", segments)
+		}
+	}
+}
+
+func TestProxyReturns404ForReservedDexusPrefix(t *testing.T) {
+	proxy := &Proxy{moduleManager: fakeLocator{name: "dexus", port: 1}}
+	res := httptest.NewRecorder()
+	proxy.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/v1/dexus/anything", nil))
+	if res.Code != http.StatusNotFound {
+		t.Fatalf("/v1/dexus/anything: got %d, want 404", res.Code)
+	}
+}
+
+func TestProxyStripsHostAdminTokenButKeepsModuleAuth(t *testing.T) {
+	var gotAuth []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = append(gotAuth, r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	proxy := &Proxy{moduleManager: fakeLocator{name: "demo", port: modulePort(t, srv)}}
+	proxy.SetAdminToken("host-secret-token")
+
+	// Host admin Bearer token must be stripped before reaching the module.
+	reqAdmin := httptest.NewRequest(http.MethodGet, "/v1/demo/api/data", nil)
+	reqAdmin.Header.Set("Authorization", "Bearer host-secret-token")
+	res := httptest.NewRecorder()
+	proxy.ServeHTTP(res, reqAdmin)
+	if res.Code != http.StatusOK {
+		t.Fatalf("admin-auth request status=%d", res.Code)
+	}
+	if reqAdmin.URL.Path != "/v1/demo/api/data" {
+		t.Fatalf("proxy mutated caller request path: %q", reqAdmin.URL.Path)
+	}
+
+	// Module's own Bearer token passes through intact.
+	reqMod := httptest.NewRequest(http.MethodGet, "/v1/demo/api/data", nil)
+	reqMod.Header.Set("Authorization", "Bearer qm_module_token")
+	res2 := httptest.NewRecorder()
+	proxy.ServeHTTP(res2, reqMod)
+	if res2.Code != http.StatusOK {
+		t.Fatalf("module-auth request status=%d", res2.Code)
+	}
+
+	if len(gotAuth) != 2 || gotAuth[0] != "" || gotAuth[1] != "Bearer qm_module_token" {
+		t.Fatalf("unexpected upstream Authorization headers: %#v", gotAuth)
+	}
 }

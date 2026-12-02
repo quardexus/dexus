@@ -20,17 +20,27 @@ func TestMutationFromBrowserAllowed(t *testing.T) {
 		host    string
 		site    string
 		origin  string
+		referer string
+		ua      string
 		allowed bool
 	}{
 		{name: "engine's own page", method: http.MethodPost, host: "127.0.0.1:33787", site: "same-origin", allowed: true},
 		{name: "DNS rebinding host", method: http.MethodPost, host: "attacker.example:33787", site: "same-origin", allowed: false},
 		{name: "address bar or a tool", method: http.MethodPost, host: "127.0.0.1:33787", site: "none", allowed: true},
+		{name: "DNS rebinding host with Sec-Fetch-Site none", method: http.MethodPost, host: "attacker.example:33787", site: "none", allowed: false},
 		{name: "another page on the same machine", method: http.MethodPost, host: "127.0.0.1:33787", site: "same-site", allowed: false},
 		{name: "a page on the internet", method: http.MethodPost, host: "127.0.0.1:33787", site: "cross-site", allowed: false},
 		{name: "delete from a foreign page", method: http.MethodDelete, host: "127.0.0.1:33787", site: "cross-site", allowed: false},
 		{name: "curl, no browser headers", method: http.MethodPost, host: "127.0.0.1:33787", allowed: true},
+		{name: "browser UA with missing Sec-Fetch-Site and Origin/Referer", method: http.MethodPost, host: "127.0.0.1:33787", ua: "Mozilla/5.0", allowed: false},
+		{name: "browser UA with matching Referer", method: http.MethodPost, host: "127.0.0.1:33787", ua: "Mozilla/5.0", referer: "http://127.0.0.1:33787/index.html", allowed: true},
+		{name: "browser UA with foreign Referer", method: http.MethodPost, host: "127.0.0.1:33787", ua: "Mozilla/5.0", referer: "http://evil.example/x", allowed: false},
+		{name: "browser UA with DNS-rebound host and Referer", method: http.MethodPost, host: "attacker.example:33787", ua: "Mozilla/5.0", referer: "http://attacker.example:33787/x", allowed: false},
 		{name: "an old browser sending only Origin", method: http.MethodPost, host: "127.0.0.1:33787", origin: "http://evil.example", allowed: false},
 		{name: "Origin matching the host", method: http.MethodPost, host: "127.0.0.1:33787", origin: "http://127.0.0.1:33787", allowed: true},
+		{name: "Origin with mismatched scheme", method: http.MethodPost, host: "127.0.0.1:33787", origin: "https://127.0.0.1:33787", allowed: false},
+		{name: "Origin with userinfo", method: http.MethodPost, host: "127.0.0.1:33787", origin: "http://evil@127.0.0.1:33787", allowed: false},
+		{name: "Origin with path suffix", method: http.MethodPost, host: "127.0.0.1:33787", origin: "http://127.0.0.1:33787/app", allowed: false},
 		{name: "unparseable Origin", method: http.MethodPost, host: "127.0.0.1:33787", origin: "http://a b c", allowed: false},
 		{name: "reads stay open to anyone", method: http.MethodGet, host: "127.0.0.1:33787", site: "cross-site", allowed: true},
 		{name: "preflight is not a write", method: http.MethodOptions, host: "127.0.0.1:33787", site: "cross-site", allowed: true},
@@ -45,6 +55,12 @@ func TestMutationFromBrowserAllowed(t *testing.T) {
 			}
 			if testCase.origin != "" {
 				request.Header.Set("Origin", testCase.origin)
+			}
+			if testCase.referer != "" {
+				request.Header.Set("Referer", testCase.referer)
+			}
+			if testCase.ua != "" {
+				request.Header.Set("User-Agent", testCase.ua)
 			}
 			if got := mutationFromBrowserAllowed(request, true); got != testCase.allowed {
 				t.Fatalf("allowed = %v, want %v", got, testCase.allowed)

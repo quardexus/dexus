@@ -75,6 +75,7 @@ func NewServer(cfg *config.Config) *Server {
 
 	moduleManager := modules.NewManager(cfg)
 	proxyHandler := proxy.NewProxy(moduleManager)
+	proxyHandler.SetAdminToken(cfg.Server.AdminToken)
 
 	router := gin.New()
 	router.Use(gin.Logger())
@@ -189,8 +190,10 @@ func adminAuth(token string, protectReads bool, loopbackOnly bool) gin.HandlerFu
 			c.Next()
 			return
 		}
-		supplied := strings.TrimPrefix(c.GetHeader("Authorization"), "Bearer ")
-		if len(supplied) != len(token) ||
+		const bearerPrefix = "Bearer "
+		auth := c.GetHeader("Authorization")
+		supplied := strings.TrimPrefix(auth, bearerPrefix)
+		if !strings.HasPrefix(auth, bearerPrefix) || len(supplied) != len(token) ||
 			subtle.ConstantTimeCompare([]byte(supplied), []byte(token)) != 1 {
 			c.Header("WWW-Authenticate", "Bearer")
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "admin authentication required"})
@@ -205,33 +208,72 @@ func adminAuth(token string, protectReads bool, loopbackOnly bool) gin.HandlerFu
 //
 // Reads are always allowed; only methods that change engine state are judged.
 // Sec-Fetch-Site is set by the browser and cannot be forged by page script, so
-// it decides when present: same-origin and none (address bar, a tool) pass,
-// while cross-site AND same-site are refused — loopback ports share a site, so
-// a page on another local port is same-site, not cross-site. When the header is
-// absent the request did not come from a browser at all, and then an Origin, if
-// any, must match the host being addressed.
+// it decides when present: same-origin and none (address bar, a tool) pass on a
+// valid host, while cross-site AND same-site are refused — loopback ports share
+// a site, so a page on another local port is same-site, not cross-site. When
+// Sec-Fetch-Site is absent, non-browser tools pass unless they carry a foreign
+// Origin, while browser-looking requests must present a same-origin Origin or
+// Referer on a valid host.
 func mutationFromBrowserAllowed(r *http.Request, loopbackOnly bool) bool {
 	switch r.Method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
 		return true
 	}
-	switch strings.ToLower(r.Header.Get("Sec-Fetch-Site")) {
-	case "same-origin":
+	switch strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))) {
+	case "same-origin", "none":
 		return !loopbackOnly || loopbackRequestHost(r.Host)
-	case "none":
-		return true
 	case "same-site", "cross-site":
 		return false
 	}
 	origin := strings.TrimSpace(r.Header.Get("Origin"))
-	if origin == "" {
+	if origin != "" {
+		if loopbackOnly && !loopbackRequestHost(r.Host) {
+			return false
+		}
+		return originMatchesRequest(origin, r)
+	}
+	if requestLooksLikeBrowser(r) {
+		if loopbackOnly && !loopbackRequestHost(r.Host) {
+			return false
+		}
+		referer := strings.TrimSpace(r.Header.Get("Referer"))
+		return referer != "" && refererOriginMatchesRequest(referer, r)
+	}
+	return true
+}
+
+func requestLooksLikeBrowser(r *http.Request) bool {
+	if r.Header.Get("Referer") != "" || r.Header.Get("Sec-Fetch-Mode") != "" || r.Header.Get("Sec-Fetch-Dest") != "" {
 		return true
 	}
-	if loopbackOnly && !loopbackRequestHost(r.Host) {
+	ua := strings.ToLower(r.Header.Get("User-Agent"))
+	return strings.Contains(ua, "mozilla/") || strings.Contains(ua, "applewebkit/") || strings.Contains(ua, "gecko/") || strings.Contains(ua, "chrome/") || strings.Contains(ua, "safari/")
+}
+
+func expectedRequestScheme(r *http.Request) string {
+	if r.TLS != nil {
+		return "https"
+	}
+	return "http"
+}
+
+func originMatchesRequest(origin string, r *http.Request) bool {
+	parsed, err := url.Parse(origin)
+	if err != nil || parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return false
 	}
-	parsed, err := url.Parse(origin)
-	if err != nil {
+	if !strings.EqualFold(parsed.Scheme, expectedRequestScheme(r)) {
+		return false
+	}
+	return strings.EqualFold(parsed.Host, r.Host)
+}
+
+func refererOriginMatchesRequest(referer string, r *http.Request) bool {
+	parsed, err := url.Parse(referer)
+	if err != nil || parsed.User != nil || parsed.Host == "" {
+		return false
+	}
+	if !strings.EqualFold(parsed.Scheme, expectedRequestScheme(r)) {
 		return false
 	}
 	return strings.EqualFold(parsed.Host, r.Host)

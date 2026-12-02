@@ -6,6 +6,7 @@
 package proxy
 
 import (
+	"crypto/subtle"
 	"fmt"
 	"log"
 	"net/http"
@@ -33,6 +34,7 @@ type moduleLocator interface {
 // local port of the corresponding running module.
 type Proxy struct {
 	moduleManager moduleLocator
+	adminToken    string
 }
 
 // NewProxy creates a Proxy backed by the given module manager.
@@ -40,6 +42,12 @@ func NewProxy(moduleManager *modules.Manager) *Proxy {
 	return &Proxy{
 		moduleManager: moduleManager,
 	}
+}
+
+// SetAdminToken configures the engine admin token so the reverse proxy never
+// forwards that standing host secret upstream to untrusted modules.
+func (p *Proxy) SetAdminToken(token string) {
+	p.adminToken = strings.TrimSpace(token)
 }
 
 // ServeHTTP routes /v1/{module}/{rest...} to the module's local reverse proxy,
@@ -67,6 +75,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if moduleName == "dexus" {
+		http.Error(w, "Not found", http.StatusNotFound)
 		return
 	}
 
@@ -114,16 +123,35 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[ERROR] Proxy error for module %s: %v", moduleName, err)
 	}
 
-	r.URL.Path = "/" + strings.Join(pathParts[2:], "/")
-	proxy.ServeHTTP(w, r)
+	upstream := r.Clone(r.Context())
+	upstream.Header = r.Header.Clone()
+	if p.matchesAdminAuthorization(upstream.Header.Get("Authorization")) {
+		upstream.Header.Del("Authorization")
+	}
+	upstream.URL.Path = "/" + strings.Join(pathParts[2:], "/")
+	upstream.URL.RawPath = ""
+	proxy.ServeHTTP(w, upstream)
+}
+
+func (p *Proxy) matchesAdminAuthorization(header string) bool {
+	if p.adminToken == "" {
+		return false
+	}
+	const prefix = "Bearer "
+	if !strings.HasPrefix(header, prefix) {
+		return false
+	}
+	provided := strings.TrimSpace(strings.TrimPrefix(header, prefix))
+	return len(provided) == len(p.adminToken) && subtle.ConstantTimeCompare([]byte(provided), []byte(p.adminToken)) == 1
 }
 
 // isControlPath reports whether the module-relative segments address the
-// reserved control namespace. The path is cleaned first so "a/../_dexus" cannot
-// slip through, and the comparison is case-insensitive because module routers
-// disagree: net/http's ServeMux matches exactly, Express does not.
+// reserved control namespace. Backslashes and slashes are normalized and the
+// path is cleaned first so "a/../_dexus" or "\_dexus" cannot slip through;
+// comparison is case-insensitive because module routers disagree.
 func isControlPath(segments []string) bool {
-	first := strings.TrimPrefix(path.Clean("/"+strings.Join(segments, "/")), "/")
+	joined := strings.ReplaceAll(strings.Join(segments, "/"), "\\", "/")
+	first := strings.TrimPrefix(path.Clean("/"+joined), "/")
 	if i := strings.IndexByte(first, '/'); i >= 0 {
 		first = first[:i]
 	}

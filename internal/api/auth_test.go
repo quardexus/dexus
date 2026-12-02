@@ -136,3 +136,22 @@ func TestAdminAuthBrowserGateOnlyCoversControlPlane(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminAuthRequiresBearerSchemePrefix(t *testing.T) {
+	router := routerWithAuth("test-token", true)
+	for _, rawAuth := range []string{
+		"test-token",
+		"Basic test-token",
+		"bearer test-token",
+		"Bearer",
+		"Bearer wrong",
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/v1/modules/demo/start", nil)
+		req.Header.Set("Authorization", rawAuth)
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		if res.Code != http.StatusUnauthorized {
+			t.Fatalf("Authorization=%q: got %d, want 401", rawAuth, res.Code)
+		}
+	}
+}
