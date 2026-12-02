@@ -228,3 +228,66 @@ func TestProxyStripsHostAdminTokenButKeepsModuleAuth(t *testing.T) {
 		t.Fatalf("unexpected upstream Authorization headers: %#v", gotAuth)
 	}
 }
+
+func TestProxyRootAndRoutingErrorsAndHeaders(t *testing.T) {
+	p := NewProxy(nil)
+	if p == nil {
+		t.Fatal("NewProxy returned nil")
+	}
+
+	// Root liveness banner
+	rootRes := httptest.NewRecorder()
+	p.ServeHTTP(rootRes, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rootRes.Code != http.StatusOK || !strings.Contains(rootRes.Body.String(), "Dexus is running") {
+		t.Fatalf("root response: %d %q", rootRes.Code, rootRes.Body.String())
+	}
+
+	// Short path (< 2 parts) and unsupported API version
+	for _, target := range []string{"/v1", "/v2/demo/ping"} {
+		res := httptest.NewRecorder()
+		p.ServeHTTP(res, httptest.NewRequest(http.MethodGet, target, nil))
+		if res.Code != http.StatusNotFound {
+			t.Fatalf("%s: got %d, want 404", target, res.Code)
+		}
+	}
+
+	// Stopped module returns 503 and unknown module returns 404
+	module, _ := startModule(t)
+	stoppedProxy := &Proxy{moduleManager: fakeLocator{name: "demo", port: modulePort(t, module), status: modules.StatusStopped}}
+	stoppedRes := httptest.NewRecorder()
+	stoppedProxy.ServeHTTP(stoppedRes, httptest.NewRequest(http.MethodGet, "/v1/demo/ping", nil))
+	if stoppedRes.Code != http.StatusServiceUnavailable {
+		t.Fatalf("stopped module: got %d, want 503", stoppedRes.Code)
+	}
+	missingRes := httptest.NewRecorder()
+	stoppedProxy.ServeHTTP(missingRes, httptest.NewRequest(http.MethodGet, "/v1/other/ping", nil))
+	if missingRes.Code != http.StatusNotFound {
+		t.Fatalf("missing module: got %d, want 404", missingRes.Code)
+	}
+
+	// Running module sets X-Dexus-Module, X-Dexus-Version, X-Multidex-Embedded
+	runProxy := &Proxy{moduleManager: fakeLocator{name: "demo", port: modulePort(t, module)}}
+	okRes := httptest.NewRecorder()
+	runProxy.ServeHTTP(okRes, httptest.NewRequest(http.MethodGet, "/v1/demo/api/data", nil))
+	if okRes.Code != http.StatusOK {
+		t.Fatalf("running module: got %d", okRes.Code)
+	}
+	if okRes.Header().Get("X-Dexus-Module") != "demo" || okRes.Header().Get("X-Dexus-Version") != "v1" || okRes.Header().Get("X-Multidex-Embedded") != "1" {
+		t.Fatalf("unexpected proxy headers: %#v", okRes.Header())
+	}
+
+	// matchesAdminAuthorization edge cases
+	if runProxy.matchesAdminAuthorization("Bearer anything") {
+		t.Fatal("empty adminToken must never match")
+	}
+	runProxy.SetAdminToken("  secret-123  ")
+	if runProxy.matchesAdminAuthorization("Basic secret-123") {
+		t.Fatal("non-Bearer scheme must not match adminToken")
+	}
+	if runProxy.matchesAdminAuthorization("Bearer secret-12") {
+		t.Fatal("wrong-length token must not match adminToken")
+	}
+	if !runProxy.matchesAdminAuthorization("Bearer   secret-123  ") {
+		t.Fatal("matching Bearer token with surrounding whitespace should match")
+	}
+}
