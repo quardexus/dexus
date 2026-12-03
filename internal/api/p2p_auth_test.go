@@ -106,3 +106,48 @@ func TestP2PWebSocketBindsPeerToSignedHello(t *testing.T) {
 	}
 	t.Fatal("signed peer was not registered")
 }
+
+func TestP2PWebSocketDisconnectClosesPeerState(t *testing.T) {
+	server, httpServer := p2pTestServer(t)
+	conn := dialP2PTest(t, httpServer)
+	peerNode, err := p2p.NewNode(p2p.NodeConfig{DataDir: t.TempDir(), Name: "peer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hello, err := peerNode.HelloEnvelope("*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wsjson.Write(context.Background(), conn, hello); err != nil {
+		t.Fatal(err)
+	}
+
+	node, err := server.ensureP2PNode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	connected := false
+	for time.Now().Before(deadline) {
+		peers := node.Peers()
+		if len(peers) == 1 && peers[0].Connected {
+			connected = true
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !connected {
+		t.Fatal("signed peer did not become connected")
+	}
+
+	_ = conn.Close(websocket.StatusNormalClosure, "bye")
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		peers := node.Peers()
+		if len(peers) == 1 && !peers[0].Connected {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("peer stayed marked connected after websocket disconnect: %#v", node.Peers())
+}

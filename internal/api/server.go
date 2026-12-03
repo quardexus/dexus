@@ -504,6 +504,7 @@ func (s *Server) handleP2PWS(c *gin.Context) {
 		Connected:  true, RemoteAddr: c.Request.RemoteAddr, Transport: "websocket",
 	}, conn)
 	node.AddPeer(peer)
+	defer peer.Close()
 
 	for {
 		env, err := conn.Receive(c.Request.Context())

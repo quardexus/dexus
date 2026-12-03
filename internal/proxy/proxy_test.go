@@ -291,3 +291,19 @@ func TestProxyRootAndRoutingErrorsAndHeaders(t *testing.T) {
 		t.Fatal("matching Bearer token with surrounding whitespace should match")
 	}
 }
+
+func TestProxyReturns502WhenRunningModuleRefusesConnection(t *testing.T) {
+	deadSrv := httptest.NewServer(http.NewServeMux())
+	deadPort := modulePort(t, deadSrv)
+	deadSrv.Close()
+
+	p := &Proxy{moduleManager: fakeLocator{name: "demo", port: deadPort, status: modules.StatusRunning}}
+	res := httptest.NewRecorder()
+	p.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/v1/demo/api/data", nil))
+	if res.Code != http.StatusBadGateway {
+		t.Fatalf("dead module upstream status = %d, want 502; body=%q", res.Code, res.Body.String())
+	}
+	if !strings.Contains(res.Body.String(), "Bad gateway") {
+		t.Fatalf("unexpected 502 body: %q", res.Body.String())
+	}
+}

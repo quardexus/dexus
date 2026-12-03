@@ -119,6 +119,12 @@ func (n *Node) AddPeer(peer *Peer) {
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if peer.Conn() == nil {
+		if existing, ok := n.peers[info.NodeID]; ok && existing.Conn() != nil {
+			existing.UpdateControlInfo(info)
+			return
+		}
+	}
 	n.peers[info.NodeID] = peer
 }
 
@@ -212,8 +218,13 @@ func canonicalEnvelope(env Envelope) ([]byte, error) {
 func (n *Node) handleControl(env Envelope) {
 	switch env.Type {
 	case TypeHello:
+		if VerifyEnvelope(env, time.Now()) != nil {
+			return
+		}
 		var hello HelloPayload
-		if env.DecodePayload(&hello) != nil || hello.NodeID == "" {
+		if env.DecodePayload(&hello) != nil || hello.Protocol != ProtocolName ||
+			hello.ProtocolVersion != ProtocolVersion || hello.NodeID == "" ||
+			hello.NodeID != env.From || hello.PublicKey != env.Pubkey || hello.SessionID == "" {
 			return
 		}
 		n.AddPeer(NewPeer(PeerInfo{
@@ -224,7 +235,6 @@ func (n *Node) handleControl(env Envelope) {
 			Channels:   append([]string(nil), hello.Channels...),
 			Features:   append([]string(nil), hello.Features...),
 			LastSeen:   time.Now().UTC(),
-			Connected:  true,
 		}, nil))
 	}
 }

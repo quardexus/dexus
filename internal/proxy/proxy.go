@@ -116,11 +116,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return nil
 	}
 
-	proxy.ErrorHandler = func(_ http.ResponseWriter, _ *http.Request, err error) {
-		// Headers may already be sent (the proxy can fail mid-body), so calling
-		// http.Error here could corrupt the response. Log and let net/http close
-		// the connection, which surfaces as http.ErrAbortHandler.
+	proxy.ErrorHandler = func(rw http.ResponseWriter, _ *http.Request, err error) {
 		log.Printf("[ERROR] Proxy error for module %s: %v", moduleName, err)
+		http.Error(rw, "Bad gateway", http.StatusBadGateway)
 	}
 
 	upstream := r.Clone(r.Context())

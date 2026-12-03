@@ -3,6 +3,9 @@
 package modules
 
 import (
+	"context"
+	"net"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -86,5 +89,32 @@ func TestModuleShutdownStartsContainerCleanupInParallelAndWaits(t *testing.T) {
 	}
 	if len(m.modules) != 0 {
 		t.Fatal("confirmed stopped instances remained registered")
+	}
+}
+
+func TestInitModuleStopsPromptlyOnCanceledContext(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, portStr, _ := net.SplitHostPort(ln.Addr().String())
+	port, _ := strconv.Atoi(portStr)
+	_ = ln.Close()
+
+	m := NewManager(&config.Config{})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		m.initModule(ctx, &ModuleInstance{Name: "demo", Port: port, Parameters: map[string]any{"k": "v"}})
+		close(done)
+	}()
+
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("initModule ignored context cancellation and kept retrying")
 	}
 }

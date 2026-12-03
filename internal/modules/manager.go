@@ -746,7 +746,7 @@ func (m *Manager) runModule(instance *ModuleInstance) {
 	go m.waitModuleReady(readyCtx, instance)
 
 	if instance.RuntimePolicy == nil || instance.RuntimePolicy.ReadinessKind != "process" {
-		go m.initModule(instance)
+		go m.initModule(instance.ctx, instance)
 	}
 
 	waitErr := cmd.Wait()
@@ -974,8 +974,11 @@ func (m *Manager) Shutdown() {
 // initModule performs POST /_dexus/init with the module's parameters config,
 // authenticated with the per-start secret the module received in its
 // environment (initTokenEnv).
-func (m *Manager) initModule(instance *ModuleInstance) {
-	if instance.Parameters == nil {
+func (m *Manager) initModule(ctx context.Context, instance *ModuleInstance) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if instance.Parameters == nil || ctx.Err() != nil {
 		return
 	}
 
@@ -990,7 +993,14 @@ func (m *Manager) initModule(instance *ModuleInstance) {
 
 	lastStatus := 0
 	for i := 0; i < 50; i++ {
-		req, _ := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
+		if ctx.Err() != nil {
+			return
+		}
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+		if reqErr != nil {
+			log.Printf("[ERROR] Failed to build init request for module %s: %v", instance.Name, reqErr)
+			return
+		}
 		req.Header.Set("Content-Type", "application/json")
 		if instance.InitToken != "" {
 			req.Header.Set(initTokenHeader, instance.InitToken)
@@ -1006,7 +1016,16 @@ func (m *Manager) initModule(instance *ModuleInstance) {
 			lastStatus = resp.StatusCode
 			_ = resp.Body.Close()
 		}
-		time.Sleep(300 * time.Millisecond)
+		if ctx.Err() != nil {
+			return
+		}
+		timer := time.NewTimer(300 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
 	}
 	// The status is worth reporting: 401 or 404 from a module that is otherwise
 	// up means its build disagrees with this engine about the init secret.

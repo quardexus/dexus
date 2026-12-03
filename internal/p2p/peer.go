@@ -52,6 +52,19 @@ func (p *Peer) Touch() {
 	p.info.LastSeen = time.Now().UTC()
 }
 
+// UpdateControlInfo refreshes signed control metadata without dropping an
+// active connection held by this peer.
+func (p *Peer) UpdateControlInfo(info PeerInfo) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.info.SessionID = info.SessionID
+	p.info.Name = info.Name
+	p.info.ListenURLs = append([]string(nil), info.ListenURLs...)
+	p.info.Channels = append([]string(nil), info.Channels...)
+	p.info.Features = append([]string(nil), info.Features...)
+	p.info.LastSeen = time.Now().UTC()
+}
+
 func (p *Peer) Conn() Conn {
 	p.mu.RLock()
 	defer p.mu.RUnlock()

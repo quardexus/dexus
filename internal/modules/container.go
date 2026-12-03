@@ -79,7 +79,7 @@ func (m *Manager) runContainerModule(instance *ModuleInstance) {
 	instance.StartTime = time.Now()
 	m.mu.Unlock()
 	go m.waitStructuredModuleReady(instance.ctx, instance)
-	go m.initModule(instance)
+	go m.initModule(instance.ctx, instance)
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	lastLogs := map[string]bool{}
