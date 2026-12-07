@@ -7,12 +7,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/quardexus/dexus/internal/config"
 	"github.com/quardexus/dexus/internal/modules"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/windows"
 )
 
 const processTreeHelperRole = "GO_WANT_DEXUS_PROCESS_TREE_HELPER"
@@ -52,18 +55,31 @@ func TestManager_StopWaitsForEntireWindowsProcessTree(t *testing.T) {
 	require.NoError(t, manager.StartModule("process-tree"))
 	t.Cleanup(manager.Shutdown)
 
+	var childPID int
 	require.Eventually(t, func() bool {
-		_, statErr := os.Stat(readyFile)
-		return statErr == nil
+		raw, readErr := os.ReadFile(readyFile)
+		if readErr != nil {
+			return false
+		}
+		childPID, readErr = strconv.Atoi(strings.TrimSpace(string(raw)))
+		return readErr == nil && childPID > 0
 	}, 5*time.Second, 25*time.Millisecond, "child process did not start")
+	child, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(childPID))
+	require.NoError(t, err)
+	defer windows.CloseHandle(child)
 
 	started := time.Now()
 	require.NoError(t, manager.StopModule("process-tree"))
 	require.Less(t, time.Since(started), 2*time.Second)
 
-	// Running Windows executables lock their directory. A successful immediate
-	// rename proves StopModule returned only after both parent and child exited.
-	require.NoError(t, os.Rename(moduleDir, moduleDir+"-stopped"))
+	event, err := windows.WaitForSingleObject(child, 0)
+	require.NoError(t, err)
+	require.Equal(t, uint32(windows.WAIT_OBJECT_0), event, "StopModule returned while the child still ran")
+	// Telemetry and antivirus services briefly open an executable that has just
+	// run; a child left running would hold the directory for 30 s.
+	require.Eventually(t, func() bool {
+		return os.Rename(moduleDir, moduleDir+"-stopped") == nil
+	}, 5*time.Second, 50*time.Millisecond, "module directory stayed locked")
 }
 
 func TestManager_WindowsProcessTreeHelper(t *testing.T) {
@@ -80,7 +96,7 @@ func TestManager_WindowsProcessTreeHelper(t *testing.T) {
 		_ = child.Wait()
 		os.Exit(0)
 	case "child":
-		if err := os.WriteFile(os.Getenv("DEXUS_CHILD_READY"), []byte("ready"), 0600); err != nil {
+		if err := os.WriteFile(os.Getenv("DEXUS_CHILD_READY"), []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
 			os.Exit(3)
 		}
 		time.Sleep(30 * time.Second)
