@@ -36,7 +36,7 @@ func TestManager_StructuredLeaseSurvivesPackageRootSwap(t *testing.T) {
 			require.Eventually(t, func() bool {
 				s, err := first.GetModuleStatus("test-module")
 				return err == nil && s.Status == modules.StatusRunning
-			}, 5*time.Second, 20*time.Millisecond)
+			}, startTimeout, 20*time.Millisecond)
 			require.NoDirExists(t, filepath.Join(appRoot, ".dexus-locks"))
 			_, err := second.AcquireModuleRemovalLease("test-module")
 			require.ErrorIs(t, err, modules.ErrModuleLeaseHeld)

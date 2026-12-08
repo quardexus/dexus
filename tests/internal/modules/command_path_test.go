@@ -83,7 +83,7 @@ func TestManager_CommandPathAndArgumentBoundaries(t *testing.T) {
 				var err error
 				started, err = manager.GetModuleStatus(module.Name)
 				return err == nil && started.Status == modules.StatusRunning && started.PID != 0
-			}, 5*time.Second, 20*time.Millisecond, "managed executable did not become ready")
+			}, startTimeout, 20*time.Millisecond, "managed executable did not become ready")
 			client := &http.Client{Timeout: time.Second, Transport: &http.Transport{Proxy: nil}}
 			defer client.CloseIdleConnections()
 			response, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/", started.Port))

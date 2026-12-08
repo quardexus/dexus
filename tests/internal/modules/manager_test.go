@@ -18,6 +18,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// A module start can take seconds on a slow or loaded machine: the antivirus scans every fresh executable.
+const startTimeout = 3 * time.Minute
+
 func setupTestConfig(t *testing.T) *config.Config {
 	exPath, err := os.Executable()
 	require.NoError(t, err)
@@ -69,7 +72,7 @@ func TestManager_StartingUntilPortReady(t *testing.T) {
 			require.Eventually(t, func() bool {
 				s, err := manager.GetModuleStatus("test-module")
 				return err == nil && s.PID != 0
-			}, 2*time.Second, 10*time.Millisecond)
+			}, startTimeout, 10*time.Millisecond)
 			require.Never(t, func() bool {
 				s, err := manager.GetModuleStatus("test-module")
 				return err != nil || s.Status != modules.StatusStarting
@@ -86,7 +89,7 @@ func TestManager_StartingUntilPortReady(t *testing.T) {
 			require.Eventually(t, func() bool {
 				s, err := manager.GetModuleStatus("test-module")
 				return err == nil && s.Status == modules.StatusRunning
-			}, 3*time.Second, 10*time.Millisecond)
+			}, startTimeout, 10*time.Millisecond)
 		})
 	}
 }
@@ -106,7 +109,7 @@ func TestManager_StartStopModule(t *testing.T) {
 			return false
 		}
 		return instance.Status == modules.StatusRunning && instance.PID != 0
-	}, 2*time.Second, 50*time.Millisecond)
+	}, startTimeout, 50*time.Millisecond)
 
 	assert.NotZero(t, instance.Port)
 
@@ -165,7 +168,7 @@ func TestManager_ModuleLeaseCoordinatesIndependentEngines(t *testing.T) {
 	require.Eventually(t, func() bool {
 		instance, err := first.GetModuleStatus("test-module")
 		return err == nil && instance.Status == modules.StatusRunning
-	}, 2*time.Second, 50*time.Millisecond)
+	}, startTimeout, 50*time.Millisecond)
 	leases, err := filepath.Glob(filepath.Join(leaseRoot, "*.lock"))
 	require.NoError(t, err)
 	require.Len(t, leases, 1)
@@ -188,7 +191,7 @@ func TestManager_ModuleLeaseCoordinatesIndependentEngines(t *testing.T) {
 	require.Eventually(t, func() bool {
 		instance, err := first.GetModuleStatus("test-module")
 		return err == nil && instance.Status == modules.StatusRunning
-	}, 2*time.Second, 50*time.Millisecond)
+	}, startTimeout, 50*time.Millisecond)
 }
 
 func TestManager_LaunchValidatorRunsBeforeNativeProcessStart(t *testing.T) {
@@ -251,7 +254,7 @@ func TestManager_Autostart(t *testing.T) {
 			return false
 		}
 		return instance.Status == modules.StatusRunning
-	}, 2*time.Second, 50*time.Millisecond)
+	}, startTimeout, 50*time.Millisecond)
 }
 
 func TestManager_PortAllocation(t *testing.T) {
@@ -271,7 +274,7 @@ func TestManager_PortAllocation(t *testing.T) {
 			return false
 		}
 		return instance1.Status == modules.StatusRunning && instance1.Port != 0
-	}, 2*time.Second, 50*time.Millisecond)
+	}, startTimeout, 50*time.Millisecond)
 
 	assert.Equal(t, 35000, instance1.Port)
 
@@ -308,7 +311,7 @@ func TestManager_SkipsPortsHeldOnLoopback(t *testing.T) {
 	require.Eventually(t, func() bool {
 		instance, err = manager.GetModuleStatus("test-module")
 		return err == nil && instance.Port != 0
-	}, 2*time.Second, 50*time.Millisecond)
+	}, startTimeout, 50*time.Millisecond)
 
 	assert.NotEqual(t, taken, instance.Port, "allocated a port another process holds on loopback")
 	assert.GreaterOrEqual(t, instance.Port, taken+1)
@@ -330,7 +333,7 @@ func TestManager_DoesNotReissueTheJustFreedPort(t *testing.T) {
 		var err error
 		first, err = manager.GetModuleStatus("test-module")
 		return err == nil && first.Port != 0
-	}, 2*time.Second, 50*time.Millisecond)
+	}, startTimeout, 50*time.Millisecond)
 	require.NoError(t, manager.StopModule("test-module"))
 
 	require.NoError(t, manager.StartModule("test-module"))
@@ -340,7 +343,7 @@ func TestManager_DoesNotReissueTheJustFreedPort(t *testing.T) {
 		var err error
 		second, err = manager.GetModuleStatus("test-module")
 		return err == nil && second.Port != 0
-	}, 2*time.Second, 50*time.Millisecond)
+	}, startTimeout, 50*time.Millisecond)
 
 	assert.NotEqual(t, first.Port, second.Port, "reissued the port freed a moment ago")
 }
@@ -362,7 +365,7 @@ func TestManager_ClampsAnEmptyPortRange(t *testing.T) {
 		var err error
 		instance, err = manager.GetModuleStatus("test-module")
 		return err == nil && instance.Status == modules.StatusRunning
-	}, 2*time.Second, 50*time.Millisecond)
+	}, startTimeout, 50*time.Millisecond)
 
 	assert.GreaterOrEqual(t, instance.Port, 34000)
 	assert.LessOrEqual(t, instance.Port, 34999)
@@ -413,7 +416,7 @@ func TestManager_PassesAliasScopedArgsEnvironmentAndSecrets(t *testing.T) {
 			return false
 		}
 		return json.Unmarshal(data, &record) == nil
-	}, 5*time.Second, 50*time.Millisecond)
+	}, startTimeout, 50*time.Millisecond)
 	assert.Equal(t, []string{"--flag", "value with spaces", "profile-test"}, record.Args)
 	assert.Equal(t, secret, record.Secret)
 	assert.Equal(t, "host-wins", record.Visible)
@@ -480,7 +483,7 @@ func TestManager_SignsInitWithPerStartSecret(t *testing.T) {
 			return false
 		}
 		return json.Unmarshal(data, &record) == nil
-	}, 25*time.Second, 100*time.Millisecond, "the module never received an init request")
+	}, startTimeout, 100*time.Millisecond, "the module never received an init request")
 
 	assert.True(t, record.Authenticated, "the init request must carry a header matching the module's environment secret")
 	assert.Equal(t, "delivered", record.Marker, "parameters must still reach the module")

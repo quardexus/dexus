@@ -63,7 +63,7 @@ func TestManager_StopWaitsForEntireWindowsProcessTree(t *testing.T) {
 		}
 		childPID, readErr = strconv.Atoi(strings.TrimSpace(string(raw)))
 		return readErr == nil && childPID > 0
-	}, 5*time.Second, 25*time.Millisecond, "child process did not start")
+	}, startTimeout, 25*time.Millisecond, "child process did not start")
 	child, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(childPID))
 	require.NoError(t, err)
 	defer windows.CloseHandle(child)
