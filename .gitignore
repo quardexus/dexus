@@ -6,12 +6,14 @@
 *.dylib
 /dexus
 /bin/
+/build/
 
 # Test binary and coverage
 *.test
 *.out
 coverage.out
 coverage.html
+coverage.xml
 
 # Go workspace
 go.work

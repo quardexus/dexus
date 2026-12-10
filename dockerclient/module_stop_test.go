@@ -25,11 +25,11 @@ func TestContainerStopAllowsMaximumGraceAndWaitsForDaemonCleanup(t *testing.T) {
 	c.run = func(ctx context.Context, exe string, args []string) (Result, error) {
 		if len(args) > 5 && args[2] == "container" && args[3] == "stop" {
 			if args[4] != "--time" || args[5] != "60" {
-				t.Errorf("signed grace was lost: %v", args)
+				t.Errorf("configured grace was lost: %v", args)
 			}
 			deadline, ok := ctx.Deadline()
 			if !ok || time.Until(deadline) <= 60*time.Second || time.Until(deadline) > ModuleCleanupTimeout {
-				t.Errorf("cleanup budget does not cover signed grace: %v", deadline)
+				t.Errorf("cleanup budget does not cover configured grace: %v", deadline)
 			}
 			close(entered)
 			select {

@@ -5,10 +5,10 @@ BINARY_NAME=dexus
 MAIN_PATH=./cmd/dexus
 BUILD_DIR=./build
 GO_FILES=$(shell find . -name "*.go" -type f)
-COVERAGE_PKGS=$(shell go list ./... | grep -v -E '/tests|/cmd/dexus' | tr '\n' ',')
+COVERAGE_PKGS=$(shell go list ./... | grep -v -E '/tests|/cmd/dexus' | paste -sd, -)
 
 # Default targets
-.PHONY: help build test test-coverage test-race clean run install lint fmt vet check dev install-tools
+.PHONY: help build build-all test test-coverage test-race clean run install lint fmt vet check dev install-tools
 
 # Help
 help: ## Show command help
@@ -77,7 +77,7 @@ vet: ## Run go vet
 clean: ## Clean build artifacts
 	@echo "🧹 Cleaning up..."
 	@rm -rf $(BUILD_DIR)
-	@rm -f coverage.out coverage.html
+	@rm -f coverage.out coverage.html coverage.xml
 	@echo "✅ Cleanup completed"
 
 # Full check (complete verification before commit)

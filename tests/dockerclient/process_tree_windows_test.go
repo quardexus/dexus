@@ -72,7 +72,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// QBX-03/STK-12: a child that outlives the CLI must not retain its executable
+// A child that outlives the CLI must not retain its executable
 // directory after either normal completion or cancellation of the CLI.
 func TestDockerCLIJoinsOwnedWindowsProcessTree(t *testing.T) {
 	for _, cancelled := range []bool{false, true} {

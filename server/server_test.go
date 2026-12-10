@@ -25,7 +25,7 @@ import (
 func TestNewFromFileWithP2PDataDirKeepsP2PStateOutOfWorkingDirectory(t *testing.T) {
 	root := t.TempDir()
 	configPath := filepath.Join(root, "protected", "dexus.yml")
-	p2pDataDir := filepath.Join(root, "multistor", "runtime", "dexus", "p2p")
+	p2pDataDir := filepath.Join(root, "hostdata", "runtime", "dexus", "p2p")
 
 	srv, err := server.NewFromFileWithP2PDataDir(configPath, p2pDataDir)
 	require.NoError(t, err)
@@ -54,45 +54,45 @@ func TestNewFromFileWithRuntimePathsRejectsRelativeStorage(t *testing.T) {
 func TestModuleConfigKeepsSecretsWriteOnlyAndProfilesAcrossPackageUpdates(t *testing.T) {
 	srv, err := server.NewFromFile(filepath.Join(t.TempDir(), "dexus.yml"))
 	require.NoError(t, err)
-	require.NoError(t, srv.RegisterModule("media-manager", "1.0.0", "media-manager.exe", "", false, true))
+	require.NoError(t, srv.RegisterModule("example-service", "1.0.0", "example-service.exe", "", false, true))
 
 	secret := "first-secret"
-	require.NoError(t, srv.SetModuleConfig("media-manager", server.ModuleConfig{
-		Command: "media-manager.exe", Version: "1.0.0", Frontend: true,
-		Args: []string{"-config", `C:\configs\media-manager.json`},
-		Env:  map[string]string{"MEDIA_MODE": "local"},
+	require.NoError(t, srv.SetModuleConfig("example-service", server.ModuleConfig{
+		Command: "example-service.exe", Version: "1.0.0", Frontend: true,
+		Args: []string{"-config", `C:\configs\example-service.json`},
+		Env:  map[string]string{"SERVICE_MODE": "local"},
 		SecretEnv: map[string]*string{
-			"MEDIA_TOKEN": &secret,
+			"SERVICE_TOKEN": &secret,
 		},
 		Parameters: map[string]interface{}{},
 	}))
 
-	got, err := srv.GetModuleConfig("media-manager")
+	got, err := srv.GetModuleConfig("example-service")
 	require.NoError(t, err)
-	assert.Equal(t, []string{"-config", `C:\configs\media-manager.json`}, got.Args)
-	assert.Equal(t, map[string]string{"MEDIA_MODE": "local"}, got.Env)
-	assert.Equal(t, []string{"MEDIA_TOKEN"}, got.SecretEnvKeys)
+	assert.Equal(t, []string{"-config", `C:\configs\example-service.json`}, got.Args)
+	assert.Equal(t, map[string]string{"SERVICE_MODE": "local"}, got.Env)
+	assert.Equal(t, []string{"SERVICE_TOKEN"}, got.SecretEnvKeys)
 	assert.Nil(t, got.SecretEnv)
 
 	rotated := "rotated-secret"
-	require.NoError(t, srv.SetModuleConfig("media-manager", server.ModuleConfig{
-		Command: "media-manager.exe", Version: "1.0.0", Frontend: true,
-		SecretEnv:  map[string]*string{"MEDIA_TOKEN": &rotated},
+	require.NoError(t, srv.SetModuleConfig("example-service", server.ModuleConfig{
+		Command: "example-service.exe", Version: "1.0.0", Frontend: true,
+		SecretEnv:  map[string]*string{"SERVICE_TOKEN": &rotated},
 		Parameters: map[string]interface{}{},
 	}))
 
 	// A package update omits host-owned launch fields and therefore preserves
 	// the profile associated with the exact app alias.
-	require.NoError(t, srv.SetModuleConfig("media-manager", server.ModuleConfig{
-		Command: "media-manager-v2.exe", Version: "2.0.0", Frontend: true,
+	require.NoError(t, srv.SetModuleConfig("example-service", server.ModuleConfig{
+		Command: "example-service-v2.exe", Version: "2.0.0", Frontend: true,
 		Parameters: map[string]interface{}{},
 	}))
-	got, err = srv.GetModuleConfig("media-manager")
+	got, err = srv.GetModuleConfig("example-service")
 	require.NoError(t, err)
 	assert.Equal(t, "2.0.0", got.Version)
-	assert.Equal(t, []string{"-config", `C:\configs\media-manager.json`}, got.Args)
-	assert.Equal(t, map[string]string{"MEDIA_MODE": "local"}, got.Env)
-	assert.Equal(t, []string{"MEDIA_TOKEN"}, got.SecretEnvKeys)
+	assert.Equal(t, []string{"-config", `C:\configs\example-service.json`}, got.Args)
+	assert.Equal(t, map[string]string{"SERVICE_MODE": "local"}, got.Env)
+	assert.Equal(t, []string{"SERVICE_TOKEN"}, got.SecretEnvKeys)
 }
 
 func TestModuleConsoleIsOptionalAndUsesCompiledLaunchValidator(t *testing.T) {

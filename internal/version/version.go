@@ -8,15 +8,16 @@ import (
 	"strconv"
 )
 
-// Build-time values, injected via -ldflags (see Makefile and release.js):
+// Build-time values, injected via -ldflags during release builds:
 //
 //	-X github.com/quardexus/dexus/internal/version.buildVersion=<semver>
 //	-X github.com/quardexus/dexus/internal/version.buildNumber=<number>
 //	-X github.com/quardexus/dexus/internal/version.buildDate=<date>
+//	-X github.com/quardexus/dexus/internal/version.GitCommit=<sha>
 //
 // A plain `go build` without ldflags keeps the -dev defaults below. The
 // executable never reads version metadata from files next to it at runtime;
-// version.json is a build input only (consumed by release.js / Makefile).
+// version.json is release metadata only.
 var (
 	buildVersion = ""
 	buildNumber  = ""

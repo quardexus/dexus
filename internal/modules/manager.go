@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Quardexus
+
 // Package modules manages the lifecycle of child module processes: spawning,
 // port allocation, log capture, graceful shutdown and POST /_dexus/init delivery.
 package modules

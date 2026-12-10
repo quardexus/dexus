@@ -13,8 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// An identity.json written before the node key moved into this package (the
-// former shared signing package wrote the same format) keeps its node ID.
+// An existing identity.json created with the v1 node key format keeps its node ID.
 const (
 	legacyPublicKey   = "ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ"
 	legacyPrivateKey  = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyB5tVYuj-ZU-UB4sRLoqYunkB-FOuaVvtfg45ELrQSWZA"

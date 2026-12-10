@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-// QBX-10: Dexus has no package format; the host's archive verifier is the
+// Dexus has no package format; the host's archive verifier is the
 // only image check and Dexus refuses container modules without one.
 
 func TestValidContainerDataPath(t *testing.T) {

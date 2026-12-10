@@ -83,7 +83,7 @@ type ModuleHandle struct {
 }
 
 const (
-	// ModuleCleanupTimeout includes the maximum signed 60-second grace plus
+	// ModuleCleanupTimeout includes the maximum configured 60-second grace plus
 	// bounded daemon inspection/removal. The host additionally waits for a
 	// canceled in-flight CLI's process-tree/pipe drain before this cleanup.
 	ModuleCleanupTimeout = 75 * time.Second

@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// QBX-03/04: a signed CWD below AppDir must not place an open .dexus-locks
+// A configured CWD below AppDir must not place an open .dexus-locks
 // handle inside the package tree that the installation transaction renames.
 func TestManager_StructuredLeaseSurvivesPackageRootSwap(t *testing.T) {
 	for _, configured := range []bool{false, true} {

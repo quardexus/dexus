@@ -1,37 +1,13 @@
-# PowerShell script to aggregate coverage data
+# PowerShell script to collect Go test coverage across all packages
 $ErrorActionPreference = "Stop"
 
-"mode: set" | Out-File -FilePath coverage.out -Encoding utf8
-
-$packages = (go list ./... | Where-Object { $_ -notlike "*_test" -and $_ -notlike "*/tests/*" }) -join ','
+$packages = (go list ./... | Where-Object { $_ -notlike "*/tests*" -and $_ -notlike "*/cmd/dexus" }) -join ','
 if ([string]::IsNullOrEmpty($packages)) {
     Write-Host "No packages found to cover."
     exit 1
 }
 
-$testDirs = go list ./tests/...
-foreach ($d in $testDirs) {
-    go test -coverprofile=profile.out -covermode=atomic $d -coverpkg=$packages
-    if (Test-Path profile.out) {
-        (Get-Content profile.out | Where-Object { $_ -notmatch "mode: set" }) | Add-Content -Path coverage.out
-        Remove-Item profile.out
-    }
-}
-$ErrorActionPreference = "Stop"
-
-"mode: set" | Out-File -FilePath coverage.out -Encoding utf8
-
-$packages = (go list ./... | Where-Object { $_ -notlike "*_test" -and $_ -notlike "*/tests/*" }) -join ','
-if ([string]::IsNullOrEmpty($packages)) {
-    Write-Host "No packages found to cover."
-    exit 1
-}
-
-$testDirs = go list ./tests/...
-foreach ($d in $testDirs) {
-    go test -coverprofile=profile.out -covermode=atomic $d -coverpkg=$packages
-    if (Test-Path profile.out) {
-        (Get-Content profile.out | Where-Object { $_ -notmatch "mode: set" }) | Add-Content -Path coverage.out
-        Remove-Item profile.out
-    }
+& go test "-coverprofile=coverage.out" "-covermode=atomic" "-coverpkg=$packages" ./...
+if ($LASTEXITCODE -ne 0) {
+    exit $LASTEXITCODE
 }

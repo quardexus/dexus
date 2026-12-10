@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// QBX-03: public host bridge preserves exact package argv separately from user
+// Public host bridge preserves exact package argv separately from user
 // Args, including a full persistence/reload and clearing on a legacy upgrade.
 func TestStructuredLaunchServerRoundTrip(t *testing.T) {
 	root := t.TempDir()

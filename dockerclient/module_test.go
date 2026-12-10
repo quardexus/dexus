@@ -165,7 +165,7 @@ func moduleFixture(t *testing.T) (*Client, *fakeDaemon, ModuleSpec, string) {
 	return c, f, s, root
 }
 
-// QBX-03/STK-08: daemon state is authoritative after lost mutation replies;
+// Daemon state is authoritative after lost mutation replies;
 // stopping a module retains its own volume and never operates on other names.
 func TestModuleContainerLifecycleRetainsVolumeAndReconcilesReplies(t *testing.T) {
 	c, f, s, root := moduleFixture(t)

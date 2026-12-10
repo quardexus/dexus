@@ -53,7 +53,7 @@ func finishedContainerStart(t *testing.T, manager *Manager) (*ModuleInstance, Mo
 	return instance, instance.Status, instance.LastError
 }
 
-// QBX-10: without a host verifier a container module refuses to start before
+// Without a host verifier a container module refuses to start before
 // any receipt or Docker call.
 func TestContainerStartWithoutHostArchiveVerifierFails(t *testing.T) {
 	manager := containerVerifierManager(t)

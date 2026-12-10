@@ -87,9 +87,9 @@ func buildModuleLeaseSpec(name, resolvedWorkDir, configuredRoot, localWorkIdenti
 	mutexDigest := legacyDigest
 	if configured {
 		// The primary filename deliberately excludes the workdir. A portable
-		// Multidex tree can be opened as a mapped drive on one machine and as a
+		// host tree can be opened as a mapped drive on one machine and as a
 		// UNC path on another; both must still contend on the same SMB byte-range
-		// lock. The configured root scopes the alias to this Multidex tree.
+		// lock. The configured root scopes the alias to this portable tree.
 		primaryDigest := moduleLeaseDigest("configured-alias-v1\x00" + name)
 		primaryPath = filepath.Join(filepath.Clean(configuredRoot), moduleLeaseFileName(primaryDigest))
 		mutexDigest = moduleLeaseDigest(filepath.Clean(localWorkIdentity) + "\x00" + name)

@@ -11,7 +11,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// QBX-03: arguments survive persistence as exact argv, not shell quoting.
+// Arguments survive persistence as exact argv, not shell quoting.
 func TestModuleStructuredArgvRoundTrip(t *testing.T) {
 	for _, argv := range [][]string{{`C:\Program Files\Node\node.exe`, `C:\My App\server.js`, "Unicode 🌿", "", `$(not-executed)`, "semi;colon"}, {"/opt/runtime with spaces/node", "server.js", "--port", "${PORT}"}} {
 		module := Module{Name: "argv-module", Command: argv[0], CommandArgs: argv, WorkDir: "/app"}

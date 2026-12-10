@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Quardexus
 package modules
 
-// QBX-03: HTTP readiness, process readiness, timeout/cancellation and generation
+// HTTP readiness, process readiness, timeout/cancellation and generation
 // fences use local in-process mocks; no native process support is inferred.
 import (
 	"context"

@@ -11,7 +11,7 @@
 ┌──────────────────────────────────────────────┐
 │  Host UI / Client (e.g. Multidex)            │
 └──────────────────────┬───────────────────────┘
-                       │ HTTP / SSE / P2P
+                       │ HTTP / P2P
 ┌──────────────────────▼───────────────────────┐
 │  Dexus Runtime & Gateway                     │
 │  • Reverse proxy (/v1/{module}/…)            │
@@ -58,13 +58,13 @@ By default, the gateway listens on `http://127.0.0.1:33787` (see [`dexus-example
 
 ```bash
 curl http://127.0.0.1:33787/health
-curl http://127.0.0.1:33787/v1/dexus/info
+curl http://127.0.0.1:33787/v1/info
 ```
 
 ### Use as a Go Dependency
 
 ```bash
-go get github.com/quardexus/dexus@v0.3.14
+go get github.com/quardexus/dexus@v0.3.15
 ```
 
 Key exported packages:
@@ -95,12 +95,12 @@ Per-app launch profiles are namespaced by installed alias so upgrades never over
 
 ```yaml
 launch_profiles:
-  media-manager:
+  example-service:
     args:
       - -config
-      - C:\configs\media-manager.json
+      - /etc/example-service/config.json
     env:
-      MEDIA_MODE: local
+      SERVICE_MODE: local
 ```
 
 - Each `args` item is passed as an exact argv element (no shell interpolation).
@@ -110,15 +110,20 @@ launch_profiles:
 ## HTTP API Summary
 
 - `GET /health` — gateway liveness check
-- `GET /v1/dexus/info` — gateway version and runtime summary
-- `ANY /v1/{module_name}/{path...}` — authenticated reverse proxy to the running module (prefix stripped before forwarding)
+- `GET /v1/info` — gateway version and runtime summary
+- `GET /v1/modules` — list registered modules and runtime status
+- `POST /v1/modules/{name}/start` — start a module
+- `POST /v1/modules/{name}/stop` — stop a module
+- `PUT /v1/modules/{name}/autostart` — toggle module autostart
+- `GET /v1/p2p/status`, `GET /v1/p2p/ws`, `GET /v1/p2p/blobs/{sha256}` — P2P node status, WebSocket transport, and content-addressed blob fetch
+- `ANY /v1/{module_name}/{path...}` — reverse proxy to the running module (prefix stripped before forwarding; strips the gateway `Authorization` header when `DEXUS_ADMIN_TOKEN` is set so modules authenticate their own APIs independently)
 - Module initialization channel: Dexus delivers runtime config over `POST /_dexus/init` with the per-launch `DEXUS_INIT_TOKEN` / `X-Dexus-Init-Token` secret header.
 
 ## Security Model
 
-- **Loopback by default**: Dexus binds to `127.0.0.1`. Binding to a non-loopback address is rejected unless `DEXUS_ADMIN_TOKEN` is configured, requiring `Authorization: Bearer <token>` on remote admin and mutation routes.
+- **Loopback by default & optional admin token**: Dexus binds to `127.0.0.1` by default and rejects cross-origin browser state mutations (`Sec-Fetch-Site` / `Origin`). Binding to a non-loopback address without `DEXUS_ADMIN_TOKEN` logs a startup warning; setting `DEXUS_ADMIN_TOKEN` requires `Authorization: Bearer <token>` on control-plane mutation routes (and control-plane reads when bound beyond loopback). Proxied `/v1/{module_name}/...` traffic is left to each module's own authentication.
 - **Container image archives**: Dexus snapshots each archive, checks its SHA-256 against the module contract and hands the snapshot to the embedding host's verifier (`server.SetContainerArchiveVerifier`) before `docker load`. Without a verifier, container modules refuse to start.
-- **No remote kill**: peers cannot stop, disable or change modules that are already installed or running.
+- **Signed P2P envelopes**: peers authenticate with persistent Ed25519 node keys and signed control envelopes; peer traffic cannot start, stop, or modify local modules.
 
 ## Repository Layout
 
@@ -141,7 +146,7 @@ launch_profiles:
 ├── server/             # High-level embeddable Dexus server
 ├── tests/              # Integration and cross-package test suites
 ├── dexus-example.yml   # Minimal gateway configuration
-├── version.json        # Release version metadata (0.3.14)
+├── version.json        # Release version metadata (0.3.15)
 └── Makefile            # Build, format, vet, and test targets
 ```
 

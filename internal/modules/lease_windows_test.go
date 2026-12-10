@@ -22,8 +22,8 @@ func localLeaseFixture(t *testing.T) (string, string, string) {
 	workDir := filepath.Join(base, "external-module", "work")
 	require.NoError(t, os.MkdirAll(workDir, 0o700))
 	return workDir,
-		filepath.Join(base, "install-a", "multistor", "runtime", "dexus", "locks"),
-		filepath.Join(base, "install-b", "multistor", "runtime", "dexus", "locks")
+		filepath.Join(base, "install-a", "hostdata", "runtime", "dexus", "locks"),
+		filepath.Join(base, "install-b", "hostdata", "runtime", "dexus", "locks")
 }
 
 func TestConfiguredModuleLeaseUsesOnlyPortableRootAndCoordinatesDifferentRoots(t *testing.T) {
@@ -52,28 +52,28 @@ func TestConfiguredModuleLeaseUsesOnlyPortableRootAndCoordinatesDifferentRoots(t
 func TestConfiguredModuleLeasePrimaryNameIsAliasScopedAcrossMappedAndUNCPaths(t *testing.T) {
 	mapped := buildModuleLeaseSpec(
 		"shared-alias",
-		`M:\Multidex\multistor\apps\shared-alias`,
-		`M:\Multidex\multistor\runtime\dexus\locks`,
-		`\\server\share\Multidex\multistor\apps\shared-alias`,
+		`M:\HostApp\hostdata\apps\shared-alias`,
+		`M:\HostApp\hostdata\runtime\dexus\locks`,
+		`\\server\share\HostApp\hostdata\apps\shared-alias`,
 	)
 	unc := buildModuleLeaseSpec(
 		"shared-alias",
-		`\\server\share\Multidex\multistor\apps\shared-alias`,
-		`\\server\share\Multidex\multistor\runtime\dexus\locks`,
-		`\\server\share\Multidex\multistor\apps\shared-alias`,
+		`\\server\share\HostApp\hostdata\apps\shared-alias`,
+		`\\server\share\HostApp\hostdata\runtime\dexus\locks`,
+		`\\server\share\HostApp\hostdata\apps\shared-alias`,
 	)
 
 	require.Equal(t, filepath.Base(mapped.primaryPath), filepath.Base(unc.primaryPath))
 	require.NotEqual(t, filepath.Base(mapped.legacyPath), filepath.Base(unc.legacyPath))
 	require.Equal(t, mapped.digest, unc.digest, "local mutex identity must use the canonical workdir")
-	require.Equal(t, filepath.Clean(`M:\Multidex\multistor\runtime\dexus\locks`), filepath.Dir(mapped.primaryPath))
-	require.Equal(t, filepath.Clean(`\\server\share\Multidex\multistor\runtime\dexus\locks`), filepath.Dir(unc.primaryPath))
+	require.Equal(t, filepath.Clean(`M:\HostApp\hostdata\runtime\dexus\locks`), filepath.Dir(mapped.primaryPath))
+	require.Equal(t, filepath.Clean(`\\server\share\HostApp\hostdata\runtime\dexus\locks`), filepath.Dir(unc.primaryPath))
 
 	otherAlias := buildModuleLeaseSpec(
 		"other-alias",
-		`\\server\share\Multidex\multistor\apps\shared-alias`,
-		`\\server\share\Multidex\multistor\runtime\dexus\locks`,
-		`\\server\share\Multidex\multistor\apps\shared-alias`,
+		`\\server\share\HostApp\hostdata\apps\shared-alias`,
+		`\\server\share\HostApp\hostdata\runtime\dexus\locks`,
+		`\\server\share\HostApp\hostdata\apps\shared-alias`,
 	)
 	require.NotEqual(t, filepath.Base(unc.primaryPath), filepath.Base(otherAlias.primaryPath))
 }
@@ -82,7 +82,7 @@ func TestConfiguredModuleLeaseCoordinatesAliasAcrossDifferentWorkDirs(t *testing
 	base := t.TempDir()
 	firstWorkDir := filepath.Join(base, "first", "work")
 	secondWorkDir := filepath.Join(base, "second", "work")
-	portableRoot := filepath.Join(base, "multistor", "runtime", "dexus", "locks")
+	portableRoot := filepath.Join(base, "hostdata", "runtime", "dexus", "locks")
 	require.NoError(t, os.MkdirAll(firstWorkDir, 0o700))
 	require.NoError(t, os.MkdirAll(secondWorkDir, 0o700))
 
@@ -133,14 +133,14 @@ func TestConfiguredModuleLeasePathsAcceptMappedAndUNCViewsOfSameShare(t *testing
 	}
 
 	mappedIdentity, err := resolveConfiguredModuleLeaseWorkIdentityWithResolver(
-		`M:\Multidex\multistor\apps\remote-alias`,
-		`\\SERVER\SHARE\Multidex\multistor\runtime\dexus\locks`,
+		`M:\HostApp\hostdata\apps\remote-alias`,
+		`\\SERVER\SHARE\HostApp\hostdata\runtime\dexus\locks`,
 		resolver,
 	)
 	require.NoError(t, err)
 	uncIdentity, err := resolveConfiguredModuleLeaseWorkIdentityWithResolver(
-		`\\server\share\Multidex\multistor\apps\remote-alias`,
-		`M:\Multidex\multistor\runtime\dexus\locks`,
+		`\\server\share\HostApp\hostdata\apps\remote-alias`,
+		`M:\HostApp\hostdata\runtime\dexus\locks`,
 		resolver,
 	)
 	require.NoError(t, err)
@@ -162,11 +162,11 @@ func TestConfiguredModuleLeasePathsRejectDifferentOrLocalLeaseRoot(t *testing.T)
 	}
 
 	for _, root := range []string{
-		`N:\Multidex\multistor\runtime\dexus\locks`,
-		`C:\Multidex\multistor\runtime\dexus\locks`,
+		`N:\HostApp\hostdata\runtime\dexus\locks`,
+		`C:\HostApp\hostdata\runtime\dexus\locks`,
 	} {
 		_, err := resolveConfiguredModuleLeaseWorkIdentityWithResolver(
-			`M:\Multidex\multistor\apps\remote-alias`,
+			`M:\HostApp\hostdata\apps\remote-alias`,
 			root,
 			resolver,
 		)
@@ -176,7 +176,7 @@ func TestConfiguredModuleLeasePathsRejectDifferentOrLocalLeaseRoot(t *testing.T)
 }
 
 func TestModuleLeaseNetworkShareNormalizesExtendedUNC(t *testing.T) {
-	share, remote, err := moduleLeaseNetworkShare(`\\?\UNC\Server\Share\Multidex\module`)
+	share, remote, err := moduleLeaseNetworkShare(`\\?\UNC\Server\Share\HostApp\module`)
 	require.NoError(t, err)
 	require.True(t, remote)
 	require.Equal(t, `\\server\share`, share)

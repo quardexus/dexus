@@ -219,7 +219,7 @@ func Probe(ctx context.Context, executable string) (Environment, error) {
 	r, err = runCLI(probeCtx, real, e.argv("info", "--format", "{{json .}}"))
 	if err != nil {
 		e.ReasonCode = "docker_daemon_unavailable"
-		return e, &Failure{Code: e.ReasonCode, Message: "The selected Docker daemon is unavailable; Multidex does not start it."}
+		return e, &Failure{Code: e.ReasonCode, Message: "The selected Docker daemon is unavailable; Dexus does not start it."}
 	}
 	var info struct{ ID, OSType, Architecture, ServerVersion, OSVersion string }
 	if err = json.Unmarshal(r.Stdout, &info); err != nil {

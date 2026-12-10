@@ -52,7 +52,7 @@ func (m *Manager) runContainerModule(instance *ModuleInstance) {
 	}
 	spec := dockerclient.CloneModuleSpec(instance.RuntimePolicy.Container)
 	if len(instance.LaunchArgs) > 0 || len(instance.Environment) > 0 {
-		fail(fmt.Errorf("container modules do not yet support native launch-profile args/environment; use the signed image contract"))
+		fail(fmt.Errorf("container modules do not yet support native launch-profile args/environment; use the structured container policy"))
 		return
 	}
 	client, err := dockerclient.New(spec.Environment)

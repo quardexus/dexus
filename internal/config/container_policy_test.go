@@ -10,7 +10,7 @@ import (
 	"github.com/quardexus/dexus/dockerclient"
 )
 
-// QBX-03/04: staging has no origin yet, but a persisted runtime policy must
+// Staging has no origin yet, but a persisted runtime policy must
 // bind retained data to protected host lineage before any daemon operation.
 func TestContainerRuntimePolicyRequiresDataOrigin(t *testing.T) {
 	root := t.TempDir()

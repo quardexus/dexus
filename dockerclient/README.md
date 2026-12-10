@@ -52,12 +52,8 @@ handle. Logs are bounded to the most recent 200 timestamped lines.
 Only scoped `MULTIDEX_APP_NAME`, `MULTIDEX_APP_TOKEN`, `MULTIDEX_BUS_TOKEN`,
 `DEXUS_INIT_TOKEN` and the container `PORT` are passed to the module. No host
 loopback URL, host storage path or arbitrary host environment is exposed.
-Inbound HTTP module API calls retain their scoped credentials. Browser frame
-SDK calls keep using the host frame bridge. Backend HTTP declarations that
-need outbound host-bus `uses` or events currently fail before build/install
-with `container_host_bus_unsupported`; there is no unsafe host-wide callback
-listener. A future callback transport must preserve the same per-module
-permission checks before that gate can be lifted.
+Inbound HTTP module API calls retain their scoped credentials, and no unsafe
+host-wide callback listener is exposed to containers.
 
 The present Dexus bridge rejects separate legacy `LaunchArgs`/`Environment`
 overrides for container policies: the host's structured container policy is
@@ -69,11 +65,10 @@ Docker. Runtime inspection remains authoritative about successful activation.
 foreign ownership, data-volume retention, image-volume rejection, scoped
 loopback ingress, daemon drift and concurrent stop/status on a fake daemon;
 `archive_test.go` tests the data path rule and the archive verifier hook.
-Those tests do not claim native Docker support. Multidex's separate
-`tests/host/planned_container_test.go` exercises real image build, signed
-package, install, HTTP and stop; each native daemon/OS/CPU result must be recorded
-separately. A Linux daemon on Windows/macOS still proves a Linux container
-target, not a Windows container target.
+Those tests do not claim native Docker support; verifying a real Docker daemon
+requires running integration checks against each target daemon/OS/CPU
+separately (a Linux daemon on Windows/macOS still proves a Linux container
+target, not a Windows container target).
 
 Dexus `tests/dockerclient/process_tree_windows_test.go` is a native spawned
 helper check of Windows CLI descendants on normal completion/cancellation.

@@ -49,7 +49,7 @@ func acquireModuleLease(name, workDir, configuredRoot string) (io.Closer, error)
 	}
 	lease.add(named)
 
-	// A v0.6.65-era Dexus only knows the adjacent .dexus-locks location. Probe
+	// Older Dexus installations only know the adjacent .dexus-locks location. Probe
 	// its exact file without creating the directory or file, and hold it when
 	// present so a running legacy process remains mutually exclusive.
 	if !strings.EqualFold(filepath.Clean(spec.primaryPath), filepath.Clean(spec.legacyPath)) {
