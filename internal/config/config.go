@@ -11,6 +11,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -192,6 +194,14 @@ const DefaultConfigFile = "dexus.yml"
 
 // AdminTokenEnv enables the optional gateway control-plane token.
 const AdminTokenEnv = "DEXUS_ADMIN_TOKEN"
+
+// InheritedEnvironment is the engine's own environment without its admin token.
+func InheritedEnvironment() []string {
+	return slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		return name == AdminTokenEnv || runtime.GOOS == "windows" && strings.EqualFold(name, AdminTokenEnv)
+	})
+}
 
 // PortRange represents a start/end range for internal ports.
 type PortRange struct {

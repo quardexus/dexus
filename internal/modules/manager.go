@@ -814,7 +814,7 @@ func expandRuntimeValue(value string, instance *ModuleInstance) string {
 }
 
 func moduleEnvironment(instance *ModuleInstance) []string {
-	env := append([]string(nil), os.Environ()...)
+	env := config.InheritedEnvironment()
 	keys := make([]string, 0, len(instance.Environment))
 	for key := range instance.Environment {
 		keys = append(keys, key)

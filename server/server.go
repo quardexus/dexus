@@ -325,7 +325,7 @@ func (s *Server) moduleConsoleCommand(name string) (*exec.Cmd, error) {
 	}
 	command := exec.Command(commandPath, parts[1:]...)
 	command.Dir = module.WorkDir
-	command.Env = append([]string(nil), os.Environ()...)
+	command.Env = config.InheritedEnvironment()
 	for key, value := range runtimeConfig.Env {
 		command.Env = append(command.Env, key+"="+expand(value))
 	}
