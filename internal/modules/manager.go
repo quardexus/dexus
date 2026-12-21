@@ -9,9 +9,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -58,6 +60,9 @@ const (
 	initTokenEnv    = "DEXUS_INIT_TOKEN"
 	initTokenHeader = "X-Dexus-Init-Token"
 )
+
+// ErrShuttingDown refuses a module start once Shutdown has begun.
+var ErrShuttingDown = errors.New("module engine is shutting down")
 
 type moduleProcessGuard interface {
 	terminateAndWait(time.Duration) error
@@ -212,6 +217,8 @@ type Manager struct {
 	launchValidator func(module string) error
 	archiveVerifier dockerclient.ArchiveVerifier
 	generations     map[string]uint64
+	closing         bool                     // set by Shutdown, never cleared
+	starting        map[string]chan struct{} // closed when that start has ended
 	mu              sync.RWMutex
 	operationMu     sync.Mutex
 	operations      map[string]*moduleOperation
@@ -223,6 +230,7 @@ func NewManager(cfg *config.Config) *Manager {
 		config:      cfg,
 		modules:     make(map[string]*ModuleInstance),
 		generations: make(map[string]uint64),
+		starting:    make(map[string]chan struct{}),
 		operations:  make(map[string]*moduleOperation),
 	}
 
@@ -310,7 +318,11 @@ func (m *Manager) StartAutoStartModules() {
 	for _, module := range m.config.SnapshotModules() {
 		if module.Autostart {
 			log.Printf("[INFO] Autostarting module: %s", module.Name)
-			if err := m.StartModule(module.Name); err != nil {
+			err := m.StartModule(module.Name)
+			if errors.Is(err, ErrShuttingDown) {
+				return
+			}
+			if err != nil {
 				log.Printf("[ERROR] Failed to autostart module %s: %v", module.Name, err)
 			}
 		}
@@ -319,8 +331,11 @@ func (m *Manager) StartAutoStartModules() {
 
 // StartModule launches and monitors a module process.
 func (m *Manager) StartModule(name string) error {
-	releaseOperation := m.lockModuleOperation(name)
-	defer releaseOperation()
+	endStart, err := m.beginStart(name)
+	if err != nil {
+		return err
+	}
+	defer endStart()
 
 	// Configuration reads, network-backed filesystem calls and embedding-host
 	// callbacks may block. They must not run under m.mu because that mutex also
@@ -375,8 +390,11 @@ func (m *Manager) StartModule(name string) error {
 				return fmt.Errorf("module %s launch refused: %w", name, err)
 			}
 		}
-		log.Printf("[INFO] Module %s has no command (web-only), setting to running immediately", name)
 		m.mu.Lock()
+		if m.closing {
+			m.mu.Unlock()
+			return ErrShuttingDown
+		}
 		m.modules[name] = &ModuleInstance{
 			Name:       name,
 			Status:     StatusRunning,
@@ -387,6 +405,7 @@ func (m *Manager) StartModule(name string) error {
 			lease:      lease,
 		}
 		m.mu.Unlock()
+		log.Printf("[INFO] Module %s has no command (web-only), setting to running immediately", name)
 		keepLease = true
 		return nil
 	}
@@ -405,6 +424,11 @@ func (m *Manager) StartModule(name string) error {
 	}
 
 	m.mu.Lock()
+	if m.closing {
+		m.mu.Unlock()
+		cancel()
+		return ErrShuttingDown
+	}
 	port, err := m.allocatePort()
 	if err != nil {
 		m.mu.Unlock()
@@ -713,6 +737,12 @@ func (m *Manager) runModule(instance *ModuleInstance) {
 			log.Printf("[ERROR] Module %s failed the launch validation: %v", instance.Name, err)
 			return
 		}
+		if instance.ctx.Err() != nil { // stopped while the host was checking it
+			m.mu.Lock()
+			instance.Status = StatusStopped
+			m.mu.Unlock()
+			return
+		}
 	}
 
 	if err := cmd.Start(); err != nil {
@@ -950,25 +980,48 @@ func (m *Manager) releasePort(port int) {
 	delete(m.portRange.used, port)
 }
 
-// Shutdown gracefully stops all running modules.
+// Shutdown gracefully stops all running modules and refuses every later start.
 func (m *Manager) Shutdown() {
 	var wg sync.WaitGroup
-	m.mu.RLock()
+	m.mu.Lock()
+	m.closing = true
 	moduleNames := make([]string, 0, len(m.modules))
 	for name := range m.modules {
 		moduleNames = append(moduleNames, name)
 	}
-	m.mu.RUnlock()
+	starting := maps.Clone(m.starting)
+	m.mu.Unlock()
 
 	log.Printf("[INFO] Shutting down %d modules...", len(moduleNames))
+	// A start in progress can hang in a host callback.
+	startDeadline := time.Now().Add(moduleStopTimeout)
+	startEnded := func(name string, done <-chan struct{}) bool {
+		if waitModuleStopped(done, startDeadline) {
+			return true
+		}
+		log.Printf("[WARNING] Module %s is still starting; shutting down without waiting for it", name)
+		return false
+	}
 	for _, name := range moduleNames {
+		done := starting[name]
+		delete(starting, name)
 		wg.Add(1)
 		go func(n string) {
 			defer wg.Done()
+			if !startEnded(n, done) {
+				return
+			}
 			if err := m.StopModule(n); err != nil {
 				log.Printf("[WARNING] Error stopping module %s: %v", n, err)
 			}
 		}(name)
+	}
+	for name, done := range starting {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			startEnded(name, done)
+		}()
 	}
 	wg.Wait()
 	log.Printf("[INFO] All modules have been shut down.")

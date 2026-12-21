@@ -22,9 +22,6 @@ import (
 
 const jobTreeHelperRole = "GO_WANT_DEXUS_JOB_TREE_HELPER"
 
-// A module start can take seconds on a slow or loaded machine: the antivirus scans every fresh executable.
-const startTimeout = 3 * time.Minute
-
 // A module that spawns a child the moment it runs keeps that child in its job
 // even when Dexus is slow to assign the job: the module stays suspended until it
 // is assigned, so Stop ends the whole tree and frees the module directory.

@@ -176,7 +176,7 @@ func DexusVersion() string {
 	return version.Version
 }
 
-// Shutdown gracefully stops all running modules.
+// Shutdown gracefully stops all running modules. It is final: later starts are refused.
 func (s *Server) Shutdown() {
 	s.inner.Shutdown()
 }

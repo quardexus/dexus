@@ -37,3 +37,32 @@ func (m *Manager) lockModuleOperation(name string) func() {
 		})
 	}
 }
+
+// beginStart admits one start of name at a time; Shutdown waits for the returned call.
+func (m *Manager) beginStart(name string) (func(), error) {
+	m.mu.RLock()
+	closing := m.closing
+	m.mu.RUnlock()
+	if closing {
+		return nil, ErrShuttingDown
+	}
+	releaseOperation := m.lockModuleOperation(name)
+	done := make(chan struct{})
+	m.mu.Lock()
+	closing = m.closing
+	if !closing {
+		m.starting[name] = done
+	}
+	m.mu.Unlock()
+	if closing {
+		releaseOperation()
+		return nil, ErrShuttingDown
+	}
+	return func() {
+		m.mu.Lock()
+		delete(m.starting, name)
+		m.mu.Unlock()
+		releaseOperation()
+		close(done)
+	}, nil
+}

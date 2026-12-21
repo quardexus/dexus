@@ -49,6 +49,9 @@ func (m *Manager) runContainerModule(instance *ModuleInstance) {
 			fail(err)
 			return
 		}
+		if instance.ctx.Err() != nil { // stopped while the host was checking it
+			return
+		}
 	}
 	spec := dockerclient.CloneModuleSpec(instance.RuntimePolicy.Container)
 	if len(instance.LaunchArgs) > 0 || len(instance.Environment) > 0 {
