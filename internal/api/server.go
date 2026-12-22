@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"runtime"
 	"strconv"
 	"strings"
@@ -20,7 +21,9 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/mattn/go-isatty"
 	"github.com/quardexus/dexus/internal/config"
+	"github.com/quardexus/dexus/internal/consoleout"
 	"github.com/quardexus/dexus/internal/modules"
 	"github.com/quardexus/dexus/internal/p2p"
 	"github.com/quardexus/dexus/internal/proxy"
@@ -83,8 +86,9 @@ func NewServer(cfg *config.Config) *Server {
 	proxyHandler.SetAdminToken(cfg.Server.AdminToken)
 
 	router := gin.New()
-	router.Use(gin.Logger())
-	router.Use(recoverPanics())
+	console := new(consoleout.Output)
+	router.Use(accessLog(console))
+	router.Use(recoverPanics(console))
 	loopbackOnly := cfg.Server.IsLoopback()
 	router.Use(adminAuth(cfg.Server.AdminToken, !loopbackOnly, loopbackOnly))
 
@@ -112,9 +116,34 @@ func NewServer(cfg *config.Config) *Server {
 	return server
 }
 
+// accessLog is gin.Logger for a console that can block: no request waits for it.
+func accessLog(console *consoleout.Output) gin.HandlerFunc {
+	out, colored := gin.DefaultWriter, false
+	if file, ok := out.(*os.File); ok && os.Getenv("TERM") != "dumb" {
+		colored = isatty.IsTerminal(file.Fd()) || isatty.IsCygwinTerminal(file.Fd())
+	}
+	return gin.LoggerWithConfig(gin.LoggerConfig{Output: console.To(out), Formatter: func(p gin.LogFormatterParams) string {
+		return accessLogLine(p, colored || p.IsOutputColor())
+	}})
+}
+
+// accessLogLine is gin's own format, which gin colors only when it writes to the terminal itself.
+func accessLogLine(p gin.LogFormatterParams, colored bool) string {
+	var status, method, reset string
+	if colored {
+		status, method, reset = p.StatusCodeColor(), p.MethodColor(), p.ResetColor()
+	}
+	if p.Latency > time.Minute {
+		p.Latency = p.Latency.Truncate(time.Second)
+	}
+	return fmt.Sprintf("[GIN] %v |%s %3d %s| %13v | %15s |%s %-7s %s %#v\n%s",
+		p.TimeStamp.Format("2006/01/02 - 15:04:05"), status, p.StatusCode, reset,
+		p.Latency, p.ClientIP, method, p.Method, reset, p.Path, p.ErrorMessage)
+}
+
 // recoverPanics leaves http.ErrAbortHandler to net/http, which then breaks the client's connection.
-func recoverPanics() gin.HandlerFunc {
-	return gin.CustomRecovery(func(c *gin.Context, err any) {
+func recoverPanics(console *consoleout.Output) gin.HandlerFunc {
+	return gin.CustomRecoveryWithWriter(console.To(gin.DefaultErrorWriter), func(c *gin.Context, err any) {
 		if err == http.ErrAbortHandler {
 			panic(err)
 		}

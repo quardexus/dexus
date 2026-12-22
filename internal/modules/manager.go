@@ -28,6 +28,7 @@ import (
 	"github.com/quardexus/dexus/dockerclient"
 	"github.com/quardexus/dexus/internal/authtoken"
 	"github.com/quardexus/dexus/internal/config"
+	"github.com/quardexus/dexus/internal/consoleout"
 )
 
 // ModuleStatus represents the runtime status of a module.
@@ -197,7 +198,7 @@ func (lw *lineWriter) Write(p []byte) (int, error) {
 	// An error would close the module's own output, which is not at fault here.
 	if lw.passthru != nil {
 		if lw.manager != nil {
-			_, _ = lw.manager.writePassthrough(lw.passthru, p)
+			lw.manager.console.Write(lw.passthru, p)
 		} else {
 			_, _ = lw.passthru.Write(p)
 		}
@@ -217,7 +218,8 @@ type Manager struct {
 		// port is not handed out again while it sits in TIME_WAIT.
 		cursor int
 	}
-	tuiMode         bool
+	console         consoleout.Output // for module output
+	hostLog         consoleout.Output // for the engine's log, which can go to the same console
 	hostEnv         func(module string, generation uint64) map[string]string
 	launchValidator func(module string) error
 	archiveVerifier dockerclient.ArchiveVerifier
@@ -289,18 +291,18 @@ func (m *Manager) ValidateLaunch(name string) error {
 // SetTUIMode disables passthrough of module output to os.Stdout/Stderr. The
 // switch also applies to processes that were already running when a TUI opens.
 func (m *Manager) SetTUIMode(enabled bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.tuiMode = enabled
+	m.console.Mute(enabled)
 }
 
-func (m *Manager) writePassthrough(writer io.Writer, p []byte) (int, error) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	if m.tuiMode {
-		return len(p), nil
-	}
-	return writer.Write(p)
+func (m *Manager) logf(format string, args ...any) {
+	m.hostLog.Write(standardLog{}, fmt.Appendf(nil, format, args...))
+}
+
+type standardLog struct{}
+
+func (standardLog) Write(p []byte) (int, error) {
+	log.Print(string(p))
+	return len(p), nil
 }
 
 // GetLogs returns a snapshot of captured log lines for a module.
@@ -322,13 +324,13 @@ func (m *Manager) GetLogs(name string) []string {
 func (m *Manager) StartAutoStartModules() {
 	for _, module := range m.config.SnapshotModules() {
 		if module.Autostart {
-			log.Printf("[INFO] Autostarting module: %s", module.Name)
+			m.logf("[INFO] Autostarting module: %s", module.Name)
 			err := m.StartModule(module.Name)
 			if errors.Is(err, ErrShuttingDown) {
 				return
 			}
 			if err != nil {
-				log.Printf("[ERROR] Failed to autostart module %s: %v", module.Name, err)
+				m.logf("[ERROR] Failed to autostart module %s: %v", module.Name, err)
 			}
 		}
 	}
@@ -389,7 +391,7 @@ func (m *Manager) StartModule(name string) error {
 	defer func() {
 		if !keepLease && lease != nil {
 			if closeErr := lease.Close(); closeErr != nil {
-				log.Printf("[WARNING] Failed to release unused module lease for %s: %v", name, closeErr)
+				m.logf("[WARNING] Failed to release unused module lease for %s: %v", name, closeErr)
 			}
 		}
 	}()
@@ -416,7 +418,7 @@ func (m *Manager) StartModule(name string) error {
 			lease:      lease,
 		}
 		m.mu.Unlock()
-		log.Printf("[INFO] Module %s has no command (web-only), setting to running immediately", name)
+		m.logf("[INFO] Module %s has no command (web-only), setting to running immediately", name)
 		keepLease = true
 		return nil
 	}
@@ -510,7 +512,7 @@ func (m *Manager) StopModule(name string) error {
 	containerHandle := instance.containerHandle
 	m.mu.Unlock()
 
-	log.Printf("[INFO] Stopping module %s...", name)
+	m.logf("[INFO] Stopping module %s...", name)
 	stopDeadline := time.Now().Add(moduleInstanceStopTimeout(instance))
 	if cancel != nil {
 		cancel()
@@ -572,7 +574,7 @@ func (m *Manager) StopModule(name string) error {
 	}
 	if lease != nil {
 		if err := closeModuleLease(instance); err != nil {
-			log.Printf("[WARNING] Failed to release module lease for %s: %v", name, err)
+			m.logf("[WARNING] Failed to release module lease for %s: %v", name, err)
 		}
 	}
 
@@ -586,7 +588,7 @@ func (m *Manager) StopModule(name string) error {
 		delete(m.modules, name)
 	}
 	m.mu.Unlock()
-	log.Printf("[INFO] Module %s stopped.", name)
+	m.logf("[INFO] Module %s stopped.", name)
 	return nil
 }
 
@@ -644,11 +646,11 @@ func (m *Manager) runModule(instance *ModuleInstance) {
 	defer func() {
 		if instance.guard != nil {
 			if err := instance.guard.close(); err != nil {
-				log.Printf("[WARNING] Failed to release process guard for module %s: %v", instance.Name, err)
+				m.logf("[WARNING] Failed to release process guard for module %s: %v", instance.Name, err)
 			}
 		}
 		if err := closeModuleLease(instance); err != nil {
-			log.Printf("[WARNING] Failed to release module lease for %s: %v", instance.Name, err)
+			m.logf("[WARNING] Failed to release module lease for %s: %v", instance.Name, err)
 		}
 		m.mu.Lock()
 		// Only clean up if the manager still tracks THIS exact instance.
@@ -708,7 +710,7 @@ func (m *Manager) runModule(instance *ModuleInstance) {
 		// Resolve relative to CWD (where dexus.yml lives), not the executable.
 		cwd, err := os.Getwd()
 		if err != nil {
-			log.Printf("[ERROR] Cannot determine working directory: %v", err)
+			m.logf("[ERROR] Cannot determine working directory: %v", err)
 			m.mu.Lock()
 			instance.Status = StatusError
 			instance.LastError = "could not determine working directory"
@@ -746,7 +748,7 @@ func (m *Manager) runModule(instance *ModuleInstance) {
 			instance.Status = StatusError
 			instance.LastError = err.Error()
 			m.mu.Unlock()
-			log.Printf("[ERROR] Module %s failed the launch validation: %v", instance.Name, err)
+			m.logf("[ERROR] Module %s failed the launch validation: %v", instance.Name, err)
 			return
 		}
 		if instance.ctx.Err() != nil { // stopped while the host was checking it
@@ -762,7 +764,7 @@ func (m *Manager) runModule(instance *ModuleInstance) {
 		instance.Status = StatusError
 		instance.LastError = err.Error()
 		m.mu.Unlock()
-		log.Printf("[ERROR] Failed to start module %s: %v", instance.Name, err)
+		m.logf("[ERROR] Failed to start module %s: %v", instance.Name, err)
 		return
 	}
 
@@ -774,7 +776,7 @@ func (m *Manager) runModule(instance *ModuleInstance) {
 		instance.Status = StatusError
 		instance.LastError = fmt.Sprintf("failed to guard process tree: %v", err)
 		m.mu.Unlock()
-		log.Printf("[ERROR] Failed to guard process tree for module %s: %v", instance.Name, err)
+		m.logf("[ERROR] Failed to guard process tree for module %s: %v", instance.Name, err)
 		return
 	}
 
@@ -784,7 +786,7 @@ func (m *Manager) runModule(instance *ModuleInstance) {
 	instance.PID = cmd.Process.Pid
 	instance.StartTime = time.Now()
 	m.mu.Unlock()
-	log.Printf("[INFO] Module %s process started (PID: %d); waiting for port %d", instance.Name, cmd.Process.Pid, instance.Port)
+	m.logf("[INFO] Module %s process started (PID: %d); waiting for port %d", instance.Name, cmd.Process.Pid, instance.Port)
 
 	// Both end before the port is released, which another module may get next.
 	processCtx, processEnded := context.WithCancel(instance.ctx)
@@ -802,7 +804,7 @@ func (m *Manager) runModule(instance *ModuleInstance) {
 		waitErr = nil // the process itself ended without an error
 	}
 	if instance.ctx.Err() == nil {
-		log.Printf("[WARNING] Module %s exited unexpectedly: %v", instance.Name, waitErr)
+		m.logf("[WARNING] Module %s exited unexpectedly: %v", instance.Name, waitErr)
 		m.mu.Lock()
 		instance.Status = StatusError
 		if waitErr != nil {
@@ -812,7 +814,7 @@ func (m *Manager) runModule(instance *ModuleInstance) {
 		}
 		m.mu.Unlock()
 	} else {
-		log.Printf("[INFO] Module %s stopped gracefully.", instance.Name)
+		m.logf("[INFO] Module %s stopped gracefully.", instance.Name)
 		m.mu.Lock()
 		if !instance.readinessFailed {
 			instance.Status = StatusStopped
@@ -840,7 +842,7 @@ func (m *Manager) waitModuleReady(ctx context.Context, instance *ModuleInstance)
 			m.mu.Lock()
 			if m.modules[instance.Name] == instance && instance.Status == StatusStarting && ctx.Err() == nil {
 				instance.Status = StatusRunning
-				log.Printf("[INFO] Module %s started on port %d (PID: %d)", instance.Name, instance.Port, instance.PID)
+				m.logf("[INFO] Module %s started on port %d (PID: %d)", instance.Name, instance.Port, instance.PID)
 			}
 			m.mu.Unlock()
 			return
@@ -967,11 +969,11 @@ func (m *Manager) allocatePort() (int, error) {
 		m.portRange.used[port] = true
 		m.portRange.cursor = (port - start + 1) % span
 		if skipped > 0 {
-			log.Printf("[INFO] Port allocation skipped %d port(s) already in use before %d.", skipped, port)
+			m.logf("[INFO] Port allocation skipped %d port(s) already in use before %d.", skipped, port)
 		}
 		return port, nil
 	}
-	log.Printf("[ERROR] Port range %d-%d is exhausted: %d tracked by this engine, %d held by other processes.",
+	m.logf("[ERROR] Port range %d-%d is exhausted: %d tracked by this engine, %d held by other processes.",
 		start, end, len(m.portRange.used), skipped)
 	return 0, fmt.Errorf("no available ports in range %d-%d", start, end)
 }
@@ -984,7 +986,7 @@ func (m *Manager) portBounds() (int, int) {
 	start, end := m.portRange.start, m.portRange.end
 	if start <= 0 || end <= 0 || end < start {
 		if start != 0 || end != 0 {
-			log.Printf("[WARNING] Invalid internal port range %d-%d; falling back to %d-%d.",
+			m.logf("[WARNING] Invalid internal port range %d-%d; falling back to %d-%d.",
 				start, end, defaultInternalStart, defaultInternalEnd)
 		}
 		start, end = defaultInternalStart, defaultInternalEnd
@@ -1018,14 +1020,14 @@ func (m *Manager) Shutdown() {
 	starting := maps.Clone(m.starting)
 	m.mu.Unlock()
 
-	log.Printf("[INFO] Shutting down %d modules...", len(moduleNames))
+	m.logf("[INFO] Shutting down %d modules...", len(moduleNames))
 	// A start in progress can hang in a host callback.
 	startDeadline := time.Now().Add(moduleStopTimeout)
 	startEnded := func(name string, done <-chan struct{}) bool {
 		if waitModuleStopped(done, startDeadline) {
 			return true
 		}
-		log.Printf("[WARNING] Module %s is still starting; shutting down without waiting for it", name)
+		m.logf("[WARNING] Module %s is still starting; shutting down without waiting for it", name)
 		return false
 	}
 	for _, name := range moduleNames {
@@ -1038,7 +1040,7 @@ func (m *Manager) Shutdown() {
 				return
 			}
 			if err := m.StopModule(n); err != nil {
-				log.Printf("[WARNING] Error stopping module %s: %v", n, err)
+				m.logf("[WARNING] Error stopping module %s: %v", n, err)
 			}
 		}(name)
 	}
@@ -1050,7 +1052,7 @@ func (m *Manager) Shutdown() {
 		}()
 	}
 	wg.Wait()
-	log.Printf("[INFO] All modules have been shut down.")
+	m.logf("[INFO] All modules have been shut down.")
 }
 
 // initModule performs POST /_dexus/init with the module's parameters config,
@@ -1066,7 +1068,7 @@ func (m *Manager) initModule(ctx context.Context, instance *ModuleInstance) {
 
 	body, err := json.Marshal(instance.Parameters)
 	if err != nil {
-		log.Printf("[ERROR] Failed to marshal parameters for module %s: %v", instance.Name, err)
+		m.logf("[ERROR] Failed to marshal parameters for module %s: %v", instance.Name, err)
 		return
 	}
 
@@ -1080,7 +1082,7 @@ func (m *Manager) initModule(ctx context.Context, instance *ModuleInstance) {
 		}
 		req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 		if reqErr != nil {
-			log.Printf("[ERROR] Failed to build init request for module %s: %v", instance.Name, reqErr)
+			m.logf("[ERROR] Failed to build init request for module %s: %v", instance.Name, reqErr)
 			return
 		}
 		req.Header.Set("Content-Type", "application/json")
@@ -1090,7 +1092,7 @@ func (m *Manager) initModule(ctx context.Context, instance *ModuleInstance) {
 
 		resp, err := client.Do(req)
 		if err == nil && resp.StatusCode < 300 {
-			log.Printf("[INFO] Sent init to module %s", instance.Name)
+			m.logf("[INFO] Sent init to module %s", instance.Name)
 			_ = resp.Body.Close()
 			return
 		}
@@ -1112,8 +1114,8 @@ func (m *Manager) initModule(ctx context.Context, instance *ModuleInstance) {
 	// The status is worth reporting: 401 or 404 from a module that is otherwise
 	// up means its build disagrees with this engine about the init secret.
 	if lastStatus != 0 {
-		log.Printf("[WARNING] Failed to deliver init payload to module %s after retries (last status %d)", instance.Name, lastStatus)
+		m.logf("[WARNING] Failed to deliver init payload to module %s after retries (last status %d)", instance.Name, lastStatus)
 		return
 	}
-	log.Printf("[WARNING] Failed to deliver init payload to module %s after retries", instance.Name)
+	m.logf("[WARNING] Failed to deliver init payload to module %s after retries", instance.Name)
 }

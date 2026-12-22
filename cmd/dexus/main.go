@@ -22,6 +22,7 @@ import (
 
 	"github.com/quardexus/dexus/consoleui"
 	"github.com/quardexus/dexus/internal/config"
+	"github.com/quardexus/dexus/internal/consoleout"
 	"github.com/quardexus/dexus/internal/version"
 	dexussrv "github.com/quardexus/dexus/server"
 )
@@ -50,8 +51,9 @@ func main() {
 	fmt.Println(version.Info())
 	fmt.Println("---------------------")
 
+	stdout := new(consoleout.Output).To(os.Stdout)
 	log.SetFlags(0)
-	log.SetOutput(&dynamicDateWriter{w: os.Stdout})
+	log.SetOutput(&dynamicDateWriter{w: stdout})
 
 	cfg, err := config.LoadFromFile(*configFile)
 	if err != nil {
@@ -113,7 +115,7 @@ func main() {
 			}
 		}
 		// TUI exited — restore logging and shut down.
-		log.SetOutput(os.Stdout)
+		log.SetOutput(stdout)
 		doShutdown(engine, httpServer)
 	} else {
 		// Headless mode: wait for OS signal.

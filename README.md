@@ -138,6 +138,7 @@ launch_profiles:
 │   ├── api/            # HTTP control plane, admin auth, browser CSRF gate
 │   ├── authtoken/      # Constant-time bearer token validation
 │   ├── config/         # YAML config, atomic writes, launch profiles, argv/runtime policy
+│   ├── consoleout/     # Engine output that never waits for a blocked console
 │   ├── consoletext/    # Safe terminal text sanitization
 │   ├── modules/        # Native & container process manager, leases, port pool, stop budgets
 │   ├── p2p/            # P2P node, blob store, peer routing, TCP/WebSocket transports
