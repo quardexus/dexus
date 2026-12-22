@@ -197,11 +197,14 @@ const DefaultConfigFile = "dexus.yml"
 // AdminTokenEnv enables the optional gateway control-plane token.
 const AdminTokenEnv = "DEXUS_ADMIN_TOKEN"
 
-// InheritedEnvironment is the engine's own environment without its admin token.
-func InheritedEnvironment() []string {
+// InheritedEnvironment is the engine's own environment without its admin token and the hidden names.
+func InheritedEnvironment(hidden ...string) []string {
+	hidden = append([]string{AdminTokenEnv}, hidden...)
 	return slices.DeleteFunc(os.Environ(), func(entry string) bool {
 		name, _, _ := strings.Cut(entry, "=")
-		return name == AdminTokenEnv || runtime.GOOS == "windows" && strings.EqualFold(name, AdminTokenEnv)
+		return slices.ContainsFunc(hidden, func(other string) bool {
+			return name == other || runtime.GOOS == "windows" && strings.EqualFold(name, other)
+		})
 	})
 }
 

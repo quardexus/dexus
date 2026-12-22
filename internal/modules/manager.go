@@ -230,6 +230,7 @@ type Manager struct {
 	console         consoleout.Output // for module output
 	hostLog         consoleout.Output // for the engine's log, which can go to the same console
 	hostEnv         func(module string, generation uint64) map[string]string
+	hiddenEnv       []string
 	launchValidator func(module string) error
 	archiveVerifier dockerclient.ArchiveVerifier
 	generations     map[string]uint64
@@ -265,6 +266,20 @@ func (m *Manager) SetHostEnv(provider func(module string, generation uint64) map
 	m.mu.Lock()
 	m.hostEnv = provider
 	m.mu.Unlock()
+}
+
+// HideEnvironment adds names to the variables that modules and their consoles do not inherit.
+func (m *Manager) HideEnvironment(names ...string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.hiddenEnv = append(m.hiddenEnv, names...)
+}
+
+// InheritedEnvironment is what a module process or console gets from the engine's own environment.
+func (m *Manager) InheritedEnvironment() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return config.InheritedEnvironment(m.hiddenEnv...)
 }
 
 // SetLaunchValidator installs an embedding-host check that is evaluated for
@@ -731,7 +746,7 @@ func (m *Manager) runModule(instance *ModuleInstance) {
 	cmd := exec.CommandContext(instance.ctx, commandPath, parts[1:]...)
 	cmd.SysProcAttr = sysProcAttr()
 	cmd.WaitDelay = moduleOutputTimeout
-	cmd.Env = moduleEnvironment(instance)
+	cmd.Env = m.moduleEnvironment(instance)
 
 	// Use explicit workdir if set, otherwise derive from command path.
 	if instance.WorkDir != "" {
@@ -870,8 +885,8 @@ func expandRuntimeValue(value string, instance *ModuleInstance) string {
 	).Replace(value)
 }
 
-func moduleEnvironment(instance *ModuleInstance) []string {
-	env := config.InheritedEnvironment()
+func (m *Manager) moduleEnvironment(instance *ModuleInstance) []string {
+	env := m.InheritedEnvironment()
 	keys := make([]string, 0, len(instance.Environment))
 	for key := range instance.Environment {
 		keys = append(keys, key)

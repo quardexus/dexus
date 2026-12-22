@@ -4,6 +4,7 @@
 package modules
 
 import (
+	"maps"
 	"runtime"
 	"strings"
 	"testing"
@@ -30,7 +31,7 @@ func TestModuleEnvironmentOmitsTheEngineAdminToken(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var tokens []string
 			hint := ""
-			for _, entry := range moduleEnvironment(&ModuleInstance{Name: "demo", Environment: tc.module, HostEnvironment: tc.host}) {
+			for _, entry := range new(Manager).moduleEnvironment(&ModuleInstance{Name: "demo", Environment: tc.module, HostEnvironment: tc.host}) {
 				key, value, _ := strings.Cut(entry, "=")
 				if strings.EqualFold(key, config.AdminTokenEnv) {
 					tokens = append(tokens, value)
@@ -46,5 +47,27 @@ func TestModuleEnvironmentOmitsTheEngineAdminToken(t *testing.T) {
 				t.Fatal("a variable that only resembles the token was dropped")
 			}
 		})
+	}
+}
+
+func TestModuleEnvironmentOmitsWhatTheHostHides(t *testing.T) {
+	for _, name := range []string{"HOST_TOKEN", "HOST_SECRET", "HOST_TOKEN_HINT", config.AdminTokenEnv} {
+		t.Setenv(name, "of the host")
+	}
+	m := new(Manager)
+	token := "HOST_TOKEN"
+	if runtime.GOOS == "windows" {
+		token = "Host_Token" // names ignore case there
+	}
+	m.HideEnvironment(token, "HOST_UNSET")
+	m.HideEnvironment("HOST_SECRET")
+	got := map[string]string{}
+	for _, entry := range m.moduleEnvironment(&ModuleInstance{Name: "demo", Environment: map[string]string{"HOST_SECRET": "of the module"}}) {
+		if name, value, _ := strings.Cut(entry, "="); strings.HasPrefix(name, "HOST_") || name == config.AdminTokenEnv {
+			got[name] = value
+		}
+	}
+	if want := map[string]string{"HOST_SECRET": "of the module", "HOST_TOKEN_HINT": "of the host"}; !maps.Equal(got, want) {
+		t.Fatalf("environment of the module: %v, want %v", got, want)
 	}
 }

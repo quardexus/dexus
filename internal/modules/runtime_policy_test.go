@@ -89,7 +89,7 @@ func TestStructuredEnvironmentReferencesHaveHostValues(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "app directory")
 	i := &ModuleInstance{Name: "demo", Port: 34567, WorkDir: filepath.Join(root, "nested"), InitToken: "secret", Environment: map[string]string{"DATA_HOME": "untrusted"}, HostEnvironment: map[string]string{"MULTIDEX_APP_NAME": "demo"}, RuntimePolicy: &config.RuntimePolicy{AppDir: root, EnvRefs: map[string]string{"DATA_HOME": "host.app_dir", "LISTEN_PORT": "host.port", "PACKAGE": "host.app_name", "MULTIDEX_APP_NAME": "host.app_dir"}}}
 	values := map[string]string{}
-	for _, item := range moduleEnvironment(i) {
+	for _, item := range new(Manager).moduleEnvironment(i) {
 		key, value, ok := strings.Cut(item, "=")
 		if ok {
 			values[key] = value

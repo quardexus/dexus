@@ -123,6 +123,7 @@ launch_profiles:
 
 - **Loopback by default & optional admin token**: Dexus binds to `127.0.0.1` by default and rejects cross-origin browser state mutations (`Sec-Fetch-Site` / `Origin`). Binding to a non-loopback address without `DEXUS_ADMIN_TOKEN` logs a startup warning; setting `DEXUS_ADMIN_TOKEN` requires `Authorization: Bearer <token>` on control-plane mutation routes (and control-plane reads when bound beyond loopback). Proxied `/v1/{module_name}/...` traffic is left to each module's own authentication.
 - **Container image archives**: Dexus snapshots each archive, checks its SHA-256 against the module contract and hands the snapshot to the embedding host's verifier (`server.SetContainerArchiveVerifier`) before `docker load`. Without a verifier, container modules refuse to start.
+- **Module environment**: modules and their consoles inherit the environment of the engine without `DEXUS_ADMIN_TOKEN`; an embedding host names its own secrets with `server.HideEnvironment`.
 - **Signed P2P envelopes**: peers authenticate with persistent Ed25519 node keys and signed control envelopes; peer traffic cannot start, stop, or modify local modules.
 
 ## Repository Layout

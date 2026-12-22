@@ -151,6 +151,11 @@ func (s *Server) SetHostEnv(provider func(module string, generation uint64) map[
 	s.inner.GetManager().SetHostEnv(provider)
 }
 
+// HideEnvironment keeps variables of the host out of modules and their consoles; running modules keep theirs.
+func (s *Server) HideEnvironment(names ...string) {
+	s.inner.GetManager().HideEnvironment(names...)
+}
+
 // SetLaunchValidator installs an embedding-host check immediately before
 // each module start. Returning an error prevents a native process from being
 // created or a web-only module from entering the running state.
@@ -325,7 +330,7 @@ func (s *Server) moduleConsoleCommand(name string) (*exec.Cmd, error) {
 	}
 	command := exec.Command(commandPath, parts[1:]...)
 	command.Dir = module.WorkDir
-	command.Env = config.InheritedEnvironment()
+	command.Env = s.inner.GetManager().InheritedEnvironment()
 	for key, value := range runtimeConfig.Env {
 		command.Env = append(command.Env, key+"="+expand(value))
 	}
