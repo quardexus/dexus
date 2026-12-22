@@ -357,7 +357,9 @@ func (s *Server) handleListModules(c *gin.Context) {
 			moduleResp.Status = string(instance.Status)
 			moduleResp.Port = instance.Port
 			moduleResp.PID = instance.PID
-			moduleResp.StartTime = &instance.StartTime
+			if !instance.StartTime.IsZero() {
+				moduleResp.StartTime = &instance.StartTime
+			}
 			moduleResp.LastError = instance.LastError
 		}
 
