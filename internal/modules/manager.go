@@ -206,6 +206,14 @@ func (lw *lineWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// flush logs a last line that the module has not ended.
+func (lw *lineWriter) flush() {
+	if len(lw.buf) > 0 {
+		lw.instance.appendLog(strings.TrimRight(string(lw.buf), "\r"), lw.prefix)
+		lw.buf = nil
+	}
+}
+
 // Manager manages the lifecycle of modules.
 type Manager struct {
 	config    *config.Config
@@ -739,8 +747,9 @@ func (m *Manager) runModule(instance *ModuleInstance) {
 	// Passthrough is decided at write time so opening a TUI also silences
 	// modules that were already running. Their output is still captured in the
 	// log ring and rendered by the TUI itself.
-	cmd.Stdout = &lineWriter{instance: instance, manager: m, passthru: os.Stdout}
-	cmd.Stderr = &lineWriter{instance: instance, manager: m, prefix: "stderr", passthru: os.Stderr}
+	stdout := &lineWriter{instance: instance, manager: m, passthru: os.Stdout}
+	stderr := &lineWriter{instance: instance, manager: m, prefix: "stderr", passthru: os.Stderr}
+	cmd.Stdout, cmd.Stderr = stdout, stderr
 
 	if instance.launchValidator != nil {
 		if err := instance.launchValidator(instance.Name); err != nil {
@@ -800,6 +809,8 @@ func (m *Manager) runModule(instance *ModuleInstance) {
 	}
 
 	waitErr := cmd.Wait()
+	stdout.flush()
+	stderr.flush()
 	if errors.Is(waitErr, exec.ErrWaitDelay) {
 		waitErr = nil // the process itself ended without an error
 	}

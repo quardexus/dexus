@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -76,6 +77,12 @@ func TestOutputHelper(t *testing.T) {
 			os.Exit(9)
 		}
 		time.Sleep(2 * time.Minute)
+	case "last words", "nothing after":
+		fmt.Println("started")
+		if role == "last words" {
+			fmt.Fprint(os.Stderr, "fatal: cannot open the database")
+		}
+		os.Exit(3)
 	case "lines": // more than a pipe holds, then the readiness port
 		for i := range 5000 {
 			if _, err := fmt.Printf("line %d %s\n", i, strings.Repeat("x", 80)); err != nil {
@@ -160,5 +167,68 @@ func TestBrokenEngineOutputDoesNotReachTheModule(t *testing.T) {
 	lines := m.GetLogs("demo")
 	if len(lines) != maxLogLines || !strings.Contains(lines[len(lines)-1], "line 4999 ") {
 		t.Fatalf("the log has %d lines and ends with %q", len(lines), lines[max(0, len(lines)-1):])
+	}
+}
+
+// Whoever sees that a module has ended must find its last words in the log.
+func TestLastLineWithoutANewlineStaysInTheLog(t *testing.T) {
+	for role, want := range map[string][]string{
+		"last words":    {"started", "[stderr] fatal: cannot open the database"},
+		"nothing after": {"started"},
+	} {
+		t.Run(role, func(t *testing.T) {
+			m := outputManager(t, role, nil)
+			if err := m.StartModule("demo"); err != nil {
+				t.Fatal(err)
+			}
+			var ended *ModuleSnapshot
+			for deadline := time.Now().Add(startTimeout); ; time.Sleep(time.Millisecond) {
+				status, err := m.GetModuleStatus("demo")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if status.Status == StatusError {
+					ended = status
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the module did not end")
+				}
+			}
+			lines := make([]string, len(ended.LogLines))
+			for i, line := range ended.LogLines {
+				_, lines[i], _ = strings.Cut(line, " ") // the time
+			}
+			if !slices.Equal(lines, want) {
+				t.Fatalf("log of the ended module: %q, want %q", lines, want)
+			}
+			if ended.LastError != "exit status 3" {
+				t.Fatalf("last error %q", ended.LastError)
+			}
+		})
+	}
+}
+
+func TestPartsOfALineAreLoggedAsOne(t *testing.T) {
+	instance := &ModuleInstance{}
+	writer := &lineWriter{instance: instance}
+	for _, part := range []string{"fi", "rst\r\nsec", "ond", ""} {
+		if _, err := writer.Write([]byte(part)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writer.flush()
+	writer.flush()
+	if _, err := writer.Write([]byte("third\r")); err != nil {
+		t.Fatal(err)
+	}
+	writer.flush()
+	var lines []string
+	for _, line := range instance.LogLines {
+		_, text, _ := strings.Cut(line, " ")
+		lines = append(lines, text)
+	}
+	if want := []string{"first", "second", "third"}; !slices.Equal(lines, want) {
+		t.Fatalf("log %q, want %q", lines, want)
 	}
 }
