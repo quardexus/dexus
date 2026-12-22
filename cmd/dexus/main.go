@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -77,6 +78,16 @@ func main() {
 	}
 
 	engine := dexussrv.New(cfg)
+	httpServer := &http.Server{
+		Addr:    cfg.Server.ListenAddress(),
+		Handler: engine,
+	}
+	// Opened before the TUI owns the terminal and before any module starts.
+	listener, err := net.Listen("tcp", httpServer.Addr)
+	if err != nil {
+		log.SetOutput(os.Stderr)
+		log.Fatalf("Server startup error: %v", err)
+	}
 
 	if useTUI {
 		// Silence Dexus own log output while TUI owns the screen.
@@ -87,22 +98,19 @@ func main() {
 	// Start autostart modules after TUI mode is configured.
 	engine.StartAutoStart()
 
-	httpServer := &http.Server{
-		Addr:    cfg.Server.ListenAddress(),
-		Handler: engine,
-	}
-
-	go func() {
-		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			// Restore logging to stderr so the fatal error is visible.
-			log.SetOutput(os.Stderr)
-			log.Fatalf("Server startup error: %v", err)
-		}
-	}()
+	tuiCtx, endTUI := context.WithCancel(context.Background())
+	defer endTUI()
+	failed := serve(httpServer, listener, endTUI)
+	var serverErr error
 
 	if useTUI {
-		if err := consoleui.Run(engine, consoleui.Options{Title: "Dexus", Version: version.GetVersion(), AltScreen: true}); err != nil {
-			fmt.Fprintf(os.Stderr, "TUI error: %v\n", err)
+		err := consoleui.Run(engine, consoleui.Options{Title: "Dexus", Version: version.GetVersion(), AltScreen: true, Context: tuiCtx})
+		select {
+		case serverErr = <-failed:
+		default:
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "TUI error: %v\n", err)
+			}
 		}
 		// TUI exited — restore logging and shut down.
 		log.SetOutput(os.Stdout)
@@ -113,9 +121,28 @@ func main() {
 		log.Printf("[INFO] Tip: run without --no-tui in an interactive terminal for the TUI.")
 		quit := make(chan os.Signal, 1)
 		signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-		<-quit
+		select {
+		case <-quit:
+		case serverErr = <-failed:
+		}
 		doShutdown(engine, httpServer)
 	}
+	if serverErr != nil {
+		log.SetOutput(os.Stderr)
+		log.Fatalf("Server error: %v", serverErr)
+	}
+}
+
+// serve reports a failure and ends the TUI, which then restores the terminal.
+func serve(httpServer *http.Server, listener net.Listener, endTUI func()) <-chan error {
+	failed := make(chan error, 1)
+	go func() {
+		if err := httpServer.Serve(listener); err != nil && err != http.ErrServerClosed {
+			failed <- err
+			endTUI()
+		}
+	}()
+	return failed
 }
 
 func doShutdown(engine *dexussrv.Server, httpServer *http.Server) {
