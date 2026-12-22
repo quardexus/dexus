@@ -389,6 +389,12 @@ func (c *Config) RemoveModule(name string) error {
 	if idx == -1 {
 		return fmt.Errorf("module %q not found", name)
 	}
+	// On an error the module may be back, and then it keeps its arguments.
+	defer func() {
+		if c.findModuleLocked(name) == nil {
+			delete(c.sessionArgs, name)
+		}
+	}()
 	oldModule := cloneModule(c.Modules[idx])
 	oldProfile, hadProfile := c.LaunchProfiles[name]
 	oldProfile = cloneLaunchProfile(oldProfile)

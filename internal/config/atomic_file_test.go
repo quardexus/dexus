@@ -278,6 +278,19 @@ func TestConfigMutatorsRollBackWhenAtomicReplaceFails(t *testing.T) {
 			t.Fatal("failed autostart update mutated memory")
 		}
 	})
+
+	t.Run("remove", func(t *testing.T) {
+		cfg := newConfig()
+		if err := cfg.SetSessionArgs("existing", []string{"--once"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := cfg.RemoveModule("existing"); err == nil {
+			t.Fatal("RemoveModule unexpectedly succeeded")
+		}
+		if resolved, ok := cfg.ResolveModule("existing"); !ok || len(resolved.Args) != 1 {
+			t.Fatalf("failed removal changed the module: %#v", resolved)
+		}
+	})
 }
 
 func TestRuntimeUpdateReportsFailedSecretCompensation(t *testing.T) {

@@ -61,3 +61,25 @@ func TestSessionArgsClearAndValidate(t *testing.T) {
 
 	assert.Error(t, cfg.SetSessionArgs("alpha", []string{"bad\x00arg"}))
 }
+
+// After the removal another module can take the name.
+func TestSessionArgsEndWithTheModule(t *testing.T) {
+	cfg, err := config.LoadFromFile(filepath.Join(t.TempDir(), "dexus.yml"))
+	require.NoError(t, err)
+	args := func(name string) []string {
+		resolved, ok := cfg.ResolveModule(name)
+		require.True(t, ok)
+		return resolved.Args
+	}
+	for _, name := range []string{"alpha", "beta"} {
+		require.NoError(t, cfg.AddModule(config.Module{Name: name, Command: name + ".exe"}))
+		require.NoError(t, cfg.SetSessionArgs(name, []string{"--token", name}))
+	}
+
+	require.Error(t, cfg.RemoveModule("missing"))
+	require.Equal(t, []string{"--token", "alpha"}, args("alpha"))
+	require.NoError(t, cfg.RemoveModule("alpha"))
+	require.NoError(t, cfg.AddModule(config.Module{Name: "alpha", Command: "another.exe"}))
+	assert.Empty(t, args("alpha"), "the new module got the arguments of the removed one")
+	assert.Equal(t, []string{"--token", "beta"}, args("beta"))
+}
