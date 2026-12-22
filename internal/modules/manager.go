@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -688,22 +689,17 @@ func (m *Manager) runModule(instance *ModuleInstance) {
 	// launcher; only legacy command strings are word-split. Runtime placeholders
 	// are interpolated either way, and host-owned args for this exact app alias
 	// are appended afterwards.
-	var parts []string
-	if len(instance.CommandArgs) > 0 {
-		parts = make([]string, len(instance.CommandArgs))
-		for i, arg := range instance.CommandArgs {
-			parts[i] = expandRuntimeValue(arg, instance)
-		}
-	} else {
-		rawCommand := expandRuntimeValue(instance.Command, instance)
-		if _, err := os.Stat(rawCommand); err == nil {
-			parts = []string{rawCommand}
+	parts := slices.Clone(instance.CommandArgs)
+	if len(parts) == 0 {
+		if _, err := os.Stat(expandRuntimeValue(instance.Command, instance)); err == nil {
+			parts = []string{instance.Command}
 		} else {
-			parts = strings.Fields(rawCommand)
+			parts = strings.Fields(instance.Command)
 		}
 	}
-	for _, arg := range instance.LaunchArgs {
-		parts = append(parts, expandRuntimeValue(arg, instance))
+	parts = append(parts, instance.LaunchArgs...)
+	for i := range parts { // only now, or a folder with spaces would be split
+		parts[i] = expandRuntimeValue(parts[i], instance)
 	}
 	if len(parts) == 0 {
 		m.mu.Lock()
