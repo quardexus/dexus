@@ -79,7 +79,7 @@ func NewServer(cfg *config.Config) *Server {
 
 	router := gin.New()
 	router.Use(gin.Logger())
-	router.Use(gin.Recovery())
+	router.Use(recoverPanics())
 	loopbackOnly := cfg.Server.IsLoopback()
 	router.Use(adminAuth(cfg.Server.AdminToken, !loopbackOnly, loopbackOnly))
 
@@ -105,6 +105,16 @@ func NewServer(cfg *config.Config) *Server {
 	server.setupRoutes()
 
 	return server
+}
+
+// recoverPanics leaves http.ErrAbortHandler to net/http, which then breaks the client's connection.
+func recoverPanics() gin.HandlerFunc {
+	return gin.CustomRecovery(func(c *gin.Context, err any) {
+		if err == http.ErrAbortHandler {
+			panic(err)
+		}
+		c.AbortWithStatus(http.StatusInternalServerError)
+	})
 }
 
 func (s *Server) ensureP2PNode() (*p2p.Node, error) {
