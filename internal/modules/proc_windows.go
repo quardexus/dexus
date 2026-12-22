@@ -73,7 +73,7 @@ func attachModuleProcess(p *os.Process) (moduleProcessGuard, error) {
 
 	info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
 	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-	if _, err = windows.SetInformationJobObject(
+	if err = setJobInformation(
 		job,
 		windows.JobObjectExtendedLimitInformation,
 		uintptr(unsafe.Pointer(&info)),
@@ -177,12 +177,11 @@ func (g *windowsProcessGuard) terminateLocked(timeout time.Duration) error {
 	}
 	for {
 		var info jobBasicAccountingInformation
-		if err := windows.QueryInformationJobObject(
+		if err := queryJobInformation(
 			g.job,
 			windows.JobObjectBasicAccountingInformation,
 			uintptr(unsafe.Pointer(&info)),
 			uint32(unsafe.Sizeof(info)),
-			nil,
 		); err != nil {
 			return err
 		}
@@ -194,6 +193,21 @@ func (g *windowsProcessGuard) terminateLocked(timeout time.Duration) error {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// queryJobInformation keeps info's target in place when the stack grows during the call.
+//
+//go:uintptrescapes
+func queryJobInformation(job windows.Handle, class int32, info uintptr, size uint32) error {
+	return windows.QueryInformationJobObject(job, class, info, size, nil)
+}
+
+// setJobInformation is the same for passing information to Windows.
+//
+//go:uintptrescapes
+func setJobInformation(job windows.Handle, class uint32, info uintptr, size uint32) error {
+	_, err := windows.SetInformationJobObject(job, class, info, size)
+	return err
 }
 
 // jobProcessIDList is JOBOBJECT_BASIC_PROCESS_ID_LIST with room for 1024 IDs.
@@ -209,7 +223,7 @@ var procIsProcessInJob = windows.NewLazySystemDLL("kernel32.dll").NewProc("IsPro
 // tree larger than the list is still bounded by the job's own count.
 func holdJobProcesses(job windows.Handle, held map[uint32]windows.Handle) error {
 	list := new(jobProcessIDList)
-	err := windows.QueryInformationJobObject(job, windows.JobObjectBasicProcessIdList, uintptr(unsafe.Pointer(list)), uint32(unsafe.Sizeof(*list)), nil)
+	err := queryJobInformation(job, windows.JobObjectBasicProcessIdList, uintptr(unsafe.Pointer(list)), uint32(unsafe.Sizeof(*list)))
 	if err != nil && !errors.Is(err, windows.ERROR_MORE_DATA) {
 		return fmt.Errorf("list job processes: %w", err)
 	}

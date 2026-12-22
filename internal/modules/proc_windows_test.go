@@ -69,6 +69,49 @@ func TestModuleExitEndsItsChildBeforeItIsRecorded(t *testing.T) {
 	requireRenamable(t, moduleDir)
 }
 
+// The answer must be right at every stack depth, also where the stack grows during the query.
+func TestJobProcessListSurvivesAGrowingStack(t *testing.T) {
+	process := exec.Command(os.Args[0], "-test.run=^$")
+	process.SysProcAttr = sysProcAttr() // stays suspended, so it stays in the job
+	require.NoError(t, process.Start())
+	t.Cleanup(func() { _ = process.Process.Kill(); _ = process.Wait() })
+	job, err := windows.CreateJobObject(nil, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = windows.CloseHandle(job) })
+	handle, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(process.Process.Pid))
+	require.NoError(t, err)
+	defer windows.CloseHandle(handle)
+	require.NoError(t, windows.AssignProcessToJobObject(job, handle))
+
+	var missed []int
+	for depth := range 700 {
+		found := make(chan int)
+		go atStackDepth(depth, func() {
+			held := map[uint32]windows.Handle{}
+			_ = holdJobProcesses(job, held)
+			for _, process := range held {
+				_ = windows.CloseHandle(process)
+			}
+			found <- len(held)
+		})
+		if <-found != 1 {
+			missed = append(missed, depth)
+		}
+	}
+	require.Empty(t, missed, "stack depths at which the job looked empty")
+}
+
+//go:noinline
+func atStackDepth(depth int, f func()) byte {
+	var frame [64]byte
+	if depth == 0 {
+		f()
+		return frame[0]
+	}
+	frame[depth%64] = byte(depth)
+	return atStackDepth(depth-1, f) + frame[(depth+1)%64]
+}
+
 // jobTreeModule installs a copy of this test binary as a module that runs the
 // given helper role.
 func jobTreeModule(t *testing.T, name, role string, port int) (*Manager, string, string) {

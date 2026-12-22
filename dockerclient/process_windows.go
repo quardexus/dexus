@@ -59,6 +59,21 @@ type jobAccounting struct {
 	Faults, Total, Active, Terminated      uint32
 }
 
+// queryJobInformation keeps info's target in place when the stack grows during the call.
+//
+//go:uintptrescapes
+func queryJobInformation(job windows.Handle, class int32, info uintptr, size uint32) error {
+	return windows.QueryInformationJobObject(job, class, info, size, nil)
+}
+
+// setJobInformation is the same for passing information to Windows.
+//
+//go:uintptrescapes
+func setJobInformation(job windows.Handle, class uint32, info uintptr, size uint32) error {
+	_, err := windows.SetInformationJobObject(job, class, info, size)
+	return err
+}
+
 // Retain synchronization handles before termination. Job accounting reaches
 // zero before Windows has necessarily released every child executable mapping.
 func jobProcesses(job windows.Handle) ([]windows.Handle, error) {
@@ -66,7 +81,7 @@ func jobProcesses(job windows.Handle) ([]windows.Handle, error) {
 		Assigned, Count uint32
 		IDs             [1024]uintptr
 	}
-	if err := windows.QueryInformationJobObject(job, windows.JobObjectBasicProcessIdList, uintptr(unsafe.Pointer(&ids)), uint32(unsafe.Sizeof(ids)), nil); err != nil {
+	if err := queryJobInformation(job, windows.JobObjectBasicProcessIdList, uintptr(unsafe.Pointer(&ids)), uint32(unsafe.Sizeof(ids))); err != nil {
 		return nil, err
 	}
 	if ids.Count > uint32(len(ids.IDs)) {
@@ -101,7 +116,7 @@ func guardCommand(process *os.Process) (stop func() error, release func(), err e
 	}()
 	info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
 	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-	if _, err = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
+	if err = setJobInformation(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
 		return nil, nil, err
 	}
 	handle, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(process.Pid))
@@ -143,7 +158,7 @@ func guardCommand(process *os.Process) (stop func() error, release func(), err e
 		}
 		for {
 			var accounting jobAccounting
-			if err := windows.QueryInformationJobObject(job, windows.JobObjectBasicAccountingInformation, uintptr(unsafe.Pointer(&accounting)), uint32(unsafe.Sizeof(accounting)), nil); err != nil {
+			if err := queryJobInformation(job, windows.JobObjectBasicAccountingInformation, uintptr(unsafe.Pointer(&accounting)), uint32(unsafe.Sizeof(accounting))); err != nil {
 				return err
 			}
 			if accounting.Active == 0 {
