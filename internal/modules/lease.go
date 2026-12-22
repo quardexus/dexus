@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -57,7 +58,7 @@ func resolveModuleLeaseSpec(name, workDir, configuredRoot string) (moduleLeaseSp
 	if err != nil {
 		return moduleLeaseSpec{}, fmt.Errorf("resolve module work directory: %w", err)
 	}
-	resolved, err := filepath.EvalSymlinks(abs)
+	resolved, err := resolveModuleLeaseDirectory(abs)
 	if err != nil {
 		return moduleLeaseSpec{}, fmt.Errorf("resolve module work directory links: %w", err)
 	}
@@ -76,6 +77,38 @@ func resolveModuleLeaseSpec(name, workDir, configuredRoot string) (moduleLeaseSp
 		}
 	}
 	return buildModuleLeaseSpec(name, resolved, lockDir, localWorkIdentity), nil
+}
+
+// resolveModuleLeaseDirectory is filepath.EvalSymlinks that also works for a missing folder.
+func resolveModuleLeaseDirectory(path string) (string, error) {
+	missing := ""
+	for {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err == nil {
+			return filepath.Join(resolved, missing), nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		// A link to a missing folder stands for that folder, not for itself.
+		if target, linkErr := os.Readlink(path); linkErr == nil {
+			if !filepath.IsAbs(target) {
+				parent, err := filepath.EvalSymlinks(filepath.Dir(path))
+				if err != nil {
+					return "", err
+				}
+				target = filepath.Join(parent, target)
+			}
+			path = target
+			continue
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return "", err
+		}
+		missing = filepath.Join(filepath.Base(path), missing)
+		path = parent
+	}
 }
 
 func buildModuleLeaseSpec(name, resolvedWorkDir, configuredRoot, localWorkIdentity string) moduleLeaseSpec {

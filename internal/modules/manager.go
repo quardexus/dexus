@@ -375,6 +375,12 @@ func (m *Manager) StartModule(name string) error {
 	if err != nil {
 		return err
 	}
+	// The lease of a missing folder is there for removing the module.
+	if strings.TrimSpace(leaseDirectory) != "" {
+		if _, err := os.Stat(leaseDirectory); err != nil {
+			return fmt.Errorf("cannot start module %s without its folder: %w", name, err)
+		}
+	}
 	lease, err := acquireModuleLease(name, leaseDirectory, m.config.Server.ModuleLeaseDir)
 	if err != nil {
 		return fmt.Errorf("cannot start module %s: %w", name, err)

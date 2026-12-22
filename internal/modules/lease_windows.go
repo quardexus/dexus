@@ -208,7 +208,7 @@ func resolveConfiguredModuleLeaseWorkIdentityWithResolver(
 	workDir, configuredRoot string,
 	resolve moduleLeaseDirectoryResolver,
 ) (string, error) {
-	canonicalWorkDir, err := resolve(workDir, false)
+	canonicalWorkDir, err := resolve(workDir, true)
 	if err != nil {
 		return "", fmt.Errorf("resolve module work directory storage: %w", err)
 	}
@@ -237,9 +237,9 @@ func resolveConfiguredModuleLeaseWorkIdentityWithResolver(
 }
 
 // canonicalModuleLeaseDirectory resolves mapped drives, UNC paths, symlinks,
-// and junctions to the path Windows reports for the opened directory. The
-// configured lock directory is allowed not to exist yet, so its closest
-// existing ancestor is resolved and the missing suffix is appended.
+// and junctions to the path Windows reports for the opened directory. A
+// directory that is allowed to be missing is resolved through its closest
+// existing ancestor, and the missing suffix is appended.
 func canonicalModuleLeaseDirectory(path string, allowMissing bool) (string, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {

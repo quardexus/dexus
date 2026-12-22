@@ -8,10 +8,12 @@ package modules
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/quardexus/dexus/internal/config"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
 )
@@ -200,4 +202,56 @@ func TestCanonicalModuleLeaseDirectoryNormalizesMappedDriveWhenAvailable(t *test
 	_, remote, err := moduleLeaseNetworkShare(canonical)
 	require.NoError(t, err)
 	require.True(t, remote, "mapped directory canonicalized to %q", canonical)
+}
+
+// Different lease roots coordinate through a mutex named after the module folder.
+func TestConfiguredModuleLeaseOfAMissingFolderCoordinatesDifferentRoots(t *testing.T) {
+	workDir, firstRoot, secondRoot := localLeaseFixture(t)
+	existing, err := resolveConfiguredModuleLeaseWorkIdentity(workDir, firstRoot)
+	require.NoError(t, err)
+	first, err := acquireModuleLease("shared-alias", workDir, firstRoot)
+	require.NoError(t, err)
+
+	require.NoError(t, os.RemoveAll(filepath.Dir(workDir)))
+	missing, err := resolveConfiguredModuleLeaseWorkIdentity(workDir, firstRoot)
+	require.NoError(t, err)
+	require.Equal(t, existing, missing)
+	_, err = acquireModuleLease("shared-alias", workDir, secondRoot)
+	require.ErrorIs(t, err, ErrModuleLeaseHeld)
+	require.NoError(t, first.Close())
+	second, err := acquireModuleLease("shared-alias", workDir, secondRoot)
+	require.NoError(t, err)
+	require.NoError(t, second.Close())
+	require.NoDirExists(t, filepath.Dir(workDir))
+}
+
+// Go does not resolve junctions, so an existing folder below one counts as missing.
+func TestModuleBelowAJunctionHasALease(t *testing.T) {
+	base := t.TempDir()
+	link, folder := filepath.Join(base, "junction"), filepath.Join(base, "apps", "demo")
+	require.NoError(t, os.MkdirAll(folder, 0o700))
+	require.NoError(t, exec.Command("cmd", "/c", "mklink", "/J", link, filepath.Dir(folder)).Run())
+	workDir := filepath.Join(link, "demo")
+	for _, root := range []string{"", filepath.Join(base, "locks")} {
+		requireSameLease(t, workDir, root, func() error { return os.Remove(folder) })
+		require.NoError(t, os.Mkdir(folder, 0o700))
+	}
+	m := NewManager(&config.Config{Modules: []config.Module{{Name: "demo", WorkDir: workDir}}})
+	t.Cleanup(m.Shutdown)
+	require.NoError(t, m.StartModule("demo"))
+	require.NoError(t, m.StopModule("demo"))
+}
+
+// Another session may have a missing drive mapped and run the module from it.
+func TestModuleLeaseNeedsTheDriveOfTheFolder(t *testing.T) {
+	drives, err := windows.GetLogicalDrives()
+	require.NoError(t, err)
+	for letter := 'Z'; letter > 'C'; letter-- {
+		if drives&(1<<(letter-'A')) == 0 {
+			_, err := acquireModuleLease("demo", string(letter)+`:\apps\demo`, t.TempDir())
+			require.ErrorIs(t, err, os.ErrNotExist)
+			return
+		}
+	}
+	t.Skip("every drive letter is in use")
 }
