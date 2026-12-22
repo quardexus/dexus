@@ -137,14 +137,15 @@ launch_profiles:
 ├── dockerclient/       # Docker daemon discovery, offline images, container runtime
 ├── internal/
 │   ├── api/            # HTTP control plane, admin auth, browser CSRF gate
-│   ├── authtoken/      # Random bearer tokens
+│   ├── authtoken/      # Random bearer tokens and their check
 │   ├── config/         # YAML config, atomic writes, launch profiles, argv/runtime policy
 │   ├── consoleout/     # Engine output that never waits for a blocked console
 │   ├── consoletext/    # Safe terminal text sanitization
 │   ├── modules/        # Native & container process manager, leases, port pool, stop budgets
 │   ├── p2p/            # P2P node, blob store, peer routing, TCP/WebSocket transports
 │   ├── proxy/          # Module HTTP reverse proxy
-│   └── version/        # Build version metadata
+│   ├── version/        # Build version metadata
+│   └── winjob/         # Process trees on Windows
 ├── server/             # High-level embeddable Dexus server
 ├── tests/              # Integration and cross-package test suites
 ├── dexus-example.yml   # Minimal gateway configuration
