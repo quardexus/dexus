@@ -70,11 +70,11 @@ func TestSignedEnvelopeRejectsTampering(t *testing.T) {
 
 type stubP2PConn struct{ remoteAddr string }
 
-func (c stubP2PConn) Send(context.Context, Envelope) error   { return nil }
+func (c stubP2PConn) Send(context.Context, Envelope) error      { return nil }
 func (c stubP2PConn) Receive(context.Context) (Envelope, error) { return Envelope{}, nil }
-func (c stubP2PConn) Close() error                           { return nil }
-func (c stubP2PConn) RemoteAddr() string                     { return c.remoteAddr }
-func (c stubP2PConn) Transport() string                      { return "websocket" }
+func (c stubP2PConn) Close() error                              { return nil }
+func (c stubP2PConn) RemoteAddr() string                        { return c.remoteAddr }
+func (c stubP2PConn) Transport() string                         { return "websocket" }
 
 func TestHandleControlRejectsForgedHelloAndPreservesActiveConn(t *testing.T) {
 	local, err := NewNode(NodeConfig{DataDir: t.TempDir(), Name: "local"})
