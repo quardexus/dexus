@@ -73,12 +73,12 @@ func (p *Peer) Conn() Conn {
 
 func (p *Peer) Close() error {
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	conn := p.conn
+	p.conn = nil
 	p.info.Connected = false
-	if p.conn == nil {
+	p.mu.Unlock()
+	if conn == nil {
 		return nil
 	}
-	err := p.conn.Close()
-	p.conn = nil
-	return err
+	return conn.Close() // can take seconds, so not under the lock
 }

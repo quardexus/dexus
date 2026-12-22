@@ -8,6 +8,7 @@ package api
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -34,7 +35,11 @@ type Server struct {
 	p2pMu         sync.Mutex
 	p2pConfig     p2p.NodeConfig
 	p2pNode       *p2p.Node
+	p2pClosed     bool
 }
+
+// p2pCloseTimeout bounds the wait for peers that do not answer a close.
+const p2pCloseTimeout = 5 * time.Second
 
 type InfoResponse struct {
 	Name      string     `json:"name"`
@@ -122,6 +127,9 @@ func (s *Server) ensureP2PNode() (*p2p.Node, error) {
 	defer s.p2pMu.Unlock()
 	if s.p2pNode != nil {
 		return s.p2pNode, nil
+	}
+	if s.p2pClosed {
+		return nil, errors.New("P2P is shut down")
 	}
 	node, err := p2p.NewNode(s.p2pConfig)
 	if err != nil {
@@ -442,8 +450,29 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.router.ServeHTTP(w, r)
 }
 
+// Shutdown stops all modules and meanwhile closes the P2P connections.
 func (s *Server) Shutdown() {
+	peersClosed := make(chan struct{})
+	go func() {
+		defer close(peersClosed)
+		s.closeP2P()
+	}()
+	timeout := time.After(p2pCloseTimeout)
 	s.moduleManager.Shutdown()
+	select {
+	case <-peersClosed:
+	case <-timeout:
+	}
+}
+
+func (s *Server) closeP2P() {
+	s.p2pMu.Lock()
+	s.p2pClosed = true
+	node := s.p2pNode
+	s.p2pMu.Unlock()
+	if node != nil {
+		node.Close()
+	}
 }
 
 func (s *Server) handleP2PStatus(c *gin.Context) {

@@ -34,8 +34,9 @@ type Node struct {
 	blobs     *BlobStore
 	identity  *nodeIdentity
 
-	mu    sync.RWMutex
-	peers map[string]*Peer
+	mu     sync.RWMutex
+	peers  map[string]*Peer
+	closed bool
 }
 
 func NewNode(cfg NodeConfig) (*Node, error) {
@@ -119,13 +120,32 @@ func (n *Node) AddPeer(peer *Peer) {
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if peer.Conn() == nil {
-		if existing, ok := n.peers[info.NodeID]; ok && existing.Conn() != nil {
-			existing.UpdateControlInfo(info)
-			return
-		}
+	// Closing waits for the other side, so it must not hold up the node.
+	if n.closed {
+		go peer.Close()
+		return
+	}
+	existing, ok := n.peers[info.NodeID]
+	if ok && peer.Conn() == nil && existing.Conn() != nil {
+		existing.UpdateControlInfo(info)
+		return
 	}
 	n.peers[info.NodeID] = peer
+	if ok && existing != peer {
+		go existing.Close()
+	}
+}
+
+// Close ends all peer connections and refuses later ones.
+func (n *Node) Close() {
+	n.mu.Lock()
+	n.closed = true
+	var closing sync.WaitGroup
+	for _, peer := range n.peers {
+		closing.Go(func() { _ = peer.Close() })
+	}
+	n.mu.Unlock()
+	closing.Wait()
 }
 
 func (n *Node) Peers() []PeerInfo {
