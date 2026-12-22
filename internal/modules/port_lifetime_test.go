@@ -88,7 +88,6 @@ func TestEndedModuleGetsNoMoreRequests(t *testing.T) {
 	t.Run("container", func(t *testing.T) {
 		m, state := fakeDockerManager(t)
 		m.config.Modules[0].Parameters = map[string]any{"password": "secret"}
-		m.config.Modules[0].RuntimePolicy.ReadinessTimeoutMS = 60000
 		port := onlyPort(t, m)
 		instance := startedInstance(t, m, "demo")
 		endFakeContainer(t, m, state)

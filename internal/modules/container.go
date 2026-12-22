@@ -107,10 +107,6 @@ func (m *Manager) runContainerModule(instance *ModuleInstance) {
 			fail(err)
 			return
 		}
-		if state == nil || !state.State.Running {
-			fail(fmt.Errorf("module container exited"))
-			return
-		}
 		logs, err := handle.Logs(instance.ctx)
 		if err == nil {
 			next := map[string]bool{}
@@ -123,6 +119,10 @@ func (m *Manager) runContainerModule(instance *ModuleInstance) {
 				}
 			}
 			lastLogs = next
+		}
+		if state == nil || !state.State.Running {
+			fail(fmt.Errorf("module container exited"))
+			return
 		}
 	}
 }

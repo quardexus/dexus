@@ -209,6 +209,20 @@ func TestLastLineWithoutANewlineStaysInTheLog(t *testing.T) {
 	}
 }
 
+func TestLastWordsOfAContainerStayInTheLog(t *testing.T) {
+	m, state := fakeDockerManager(t)
+	instance := startedInstance(t, m, "demo")
+	endFakeContainer(t, m, state)
+	awaitEnd(t, instance)
+	status, err := m.GetModuleStatus("demo")
+	if err != nil || status.Status != StatusError || status.LastError != "module container exited" {
+		t.Fatalf("record of the ended container: %+v, %v", status, err)
+	}
+	if len(status.LogLines) != 1 || !strings.HasSuffix(status.LogLines[0], " last words") {
+		t.Fatalf("log of the ended container: %q", status.LogLines)
+	}
+}
+
 func TestPartsOfALineAreLoggedAsOne(t *testing.T) {
 	instance := &ModuleInstance{}
 	writer := &lineWriter{instance: instance}

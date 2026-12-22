@@ -64,6 +64,10 @@ func fakeDocker(state string, args []string) error {
 	case command == "container start", command == "container stop":
 		container.State.Running = args[1] == "start"
 		return writeFakeContainer(state, container)
+	case command == "container logs":
+		if !container.State.Running {
+			fmt.Print("last words")
+		}
 	case command == "container rm":
 		return os.Remove(state)
 	}
@@ -96,6 +100,7 @@ func fakeDockerManager(t *testing.T) (*Manager, string) {
 		t.Fatal(err)
 	}
 	m := containerVerifierManager(t)
+	m.config.Modules[0].RuntimePolicy.ReadinessTimeoutMS = startTimeout.Milliseconds()
 	spec := m.config.Modules[0].RuntimePolicy.Container
 	spec.Environment = dockerclient.Environment{Executable: self, SHA256: fileSHA256(t, self), Endpoint: "npipe:////./pipe/fake",
 		DaemonID: "fake", Version: "1.0", OS: "linux", Arch: "amd64", Status: "ready"}
