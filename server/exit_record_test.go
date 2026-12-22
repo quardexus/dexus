@@ -41,7 +41,7 @@ func main() {
 	output, err := build.CombinedOutput()
 	require.NoError(t, err, string(output))
 
-	srv, err := server.NewFromFile(filepath.Join(temp, "dexus.yml"))
+	srv, err := server.NewFromFile(freePortsConfig(t, temp))
 	require.NoError(t, err)
 	t.Cleanup(srv.Shutdown)
 	require.NoError(t, srv.RegisterModule("crash", "1.0.0", binary, temp, false, false))

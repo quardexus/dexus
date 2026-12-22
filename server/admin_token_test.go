@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
@@ -81,7 +80,7 @@ func environmentServer(t *testing.T, env map[string]string) *server.Server {
 	self, err := os.Executable()
 	require.NoError(t, err)
 	dir := t.TempDir()
-	srv, err := server.NewFromFile(filepath.Join(dir, "dexus.yml"))
+	srv, err := server.NewFromFile(freePortsConfig(t, dir))
 	require.NoError(t, err)
 	t.Cleanup(srv.Shutdown)
 	argv := []string{self, "-test.run=^TestAdminTokenHelper$", "--"}

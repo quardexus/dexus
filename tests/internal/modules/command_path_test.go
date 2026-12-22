@@ -16,6 +16,7 @@ import (
 
 	"github.com/quardexus/dexus/internal/config"
 	"github.com/quardexus/dexus/internal/modules"
+	"github.com/quardexus/dexus/tests/freeports"
 	"github.com/stretchr/testify/require"
 )
 
@@ -69,7 +70,9 @@ func TestManager_CommandPathAndArgumentBoundaries(t *testing.T) {
 				profileArgs = []string{"profile value", "${APP_NAME}", "${PORT}"}
 				wantArgs = append([]string{"legacy", "argument", `"quoted`, `value"`, "literal;value", "$(value)"}, wantArgs...)
 			}
+			start, end := freeports.Range(t, 11)
 			cfg := &config.Config{
+				Server:  config.ServerConfig{InternalStart: start, InternalEnd: end},
 				Modules: []config.Module{module},
 				LaunchProfiles: map[string]config.LaunchProfile{
 					module.Name: {Args: profileArgs},

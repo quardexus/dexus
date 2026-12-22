@@ -39,7 +39,7 @@ func moduleConsoleKeepsSpaces(t *testing.T, folder string) {
 	}
 	copySelf(t, filepath.Join(dir, "bin", filename))
 
-	srv, err := server.NewFromFile(filepath.Join(dir, "dexus.yml"))
+	srv, err := server.NewFromFile(freePortsConfig(t, dir))
 	require.NoError(t, err)
 	t.Cleanup(srv.Shutdown)
 	selector := "-test.run=^TestConsoleCommandHelper$"
@@ -79,7 +79,7 @@ func TestCommandWithArgumentsRunsInAFolderWithSpaces(t *testing.T) {
 		filename += ".exe"
 	}
 	copySelf(t, filepath.Join(dir, "bin", filename))
-	srv, err := server.NewFromFile(filepath.Join(dir, "dexus.yml"))
+	srv, err := server.NewFromFile(freePortsConfig(t, dir))
 	require.NoError(t, err)
 	t.Cleanup(srv.Shutdown)
 	selector := "-test.run=^TestCommandArgumentsHelper$"

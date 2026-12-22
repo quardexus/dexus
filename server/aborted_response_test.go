@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -23,7 +22,7 @@ func TestClientSeesThatAModuleBrokeOffItsResponse(t *testing.T) {
 	dir := t.TempDir()
 	self, err := os.Executable()
 	require.NoError(t, err)
-	srv, err := server.NewFromFile(filepath.Join(dir, "dexus.yml"))
+	srv, err := server.NewFromFile(freePortsConfig(t, dir))
 	require.NoError(t, err)
 	t.Cleanup(srv.Shutdown)
 	srv.SetHostEnv(func(string, uint64) map[string]string { return map[string]string{abortedResponseHelperEnv: "1"} })
