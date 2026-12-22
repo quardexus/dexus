@@ -6,7 +6,6 @@
 package proxy
 
 import (
-	"crypto/subtle"
 	"fmt"
 	"log"
 	"net/http"
@@ -15,6 +14,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/quardexus/dexus/internal/authtoken"
 	"github.com/quardexus/dexus/internal/modules"
 )
 
@@ -123,24 +123,12 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	upstream := r.Clone(r.Context())
 	upstream.Header = r.Header.Clone()
-	if p.matchesAdminAuthorization(upstream.Header.Get("Authorization")) {
+	if authtoken.InHeader(upstream.Header.Get("Authorization"), p.adminToken) {
 		upstream.Header.Del("Authorization")
 	}
 	upstream.URL.Path = "/" + strings.Join(pathParts[2:], "/")
 	upstream.URL.RawPath = ""
 	proxy.ServeHTTP(w, upstream)
-}
-
-func (p *Proxy) matchesAdminAuthorization(header string) bool {
-	if p.adminToken == "" {
-		return false
-	}
-	const prefix = "Bearer "
-	if !strings.HasPrefix(header, prefix) {
-		return false
-	}
-	provided := strings.TrimSpace(strings.TrimPrefix(header, prefix))
-	return len(provided) == len(p.adminToken) && subtle.ConstantTimeCompare([]byte(provided), []byte(p.adminToken)) == 1
 }
 
 // isControlPath reports whether the module-relative segments address the

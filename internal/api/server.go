@@ -7,7 +7,6 @@ package api
 
 import (
 	"context"
-	"crypto/subtle"
 	"errors"
 	"fmt"
 	"net"
@@ -22,6 +21,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/mattn/go-isatty"
+	"github.com/quardexus/dexus/internal/authtoken"
 	"github.com/quardexus/dexus/internal/config"
 	"github.com/quardexus/dexus/internal/consoleout"
 	"github.com/quardexus/dexus/internal/modules"
@@ -233,11 +233,7 @@ func adminAuth(token string, protectReads bool, loopbackOnly bool) gin.HandlerFu
 			c.Next()
 			return
 		}
-		const bearerPrefix = "Bearer "
-		auth := c.GetHeader("Authorization")
-		supplied := strings.TrimPrefix(auth, bearerPrefix)
-		if !strings.HasPrefix(auth, bearerPrefix) || len(supplied) != len(token) ||
-			subtle.ConstantTimeCompare([]byte(supplied), []byte(token)) != 1 {
+		if !authtoken.InHeader(c.GetHeader("Authorization"), token) {
 			c.Header("WWW-Authenticate", "Bearer")
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "admin authentication required"})
 			return

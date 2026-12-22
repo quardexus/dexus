@@ -275,21 +275,6 @@ func TestProxyRootAndRoutingErrorsAndHeaders(t *testing.T) {
 	if okRes.Header().Get("X-Dexus-Module") != "demo" || okRes.Header().Get("X-Dexus-Version") != "v1" || okRes.Header().Get("X-Multidex-Embedded") != "1" {
 		t.Fatalf("unexpected proxy headers: %#v", okRes.Header())
 	}
-
-	// matchesAdminAuthorization edge cases
-	if runProxy.matchesAdminAuthorization("Bearer anything") {
-		t.Fatal("empty adminToken must never match")
-	}
-	runProxy.SetAdminToken("  secret-123  ")
-	if runProxy.matchesAdminAuthorization("Basic secret-123") {
-		t.Fatal("non-Bearer scheme must not match adminToken")
-	}
-	if runProxy.matchesAdminAuthorization("Bearer secret-12") {
-		t.Fatal("wrong-length token must not match adminToken")
-	}
-	if !runProxy.matchesAdminAuthorization("Bearer   secret-123  ") {
-		t.Fatal("matching Bearer token with surrounding whitespace should match")
-	}
 }
 
 func TestProxyReturns502WhenRunningModuleRefusesConnection(t *testing.T) {
