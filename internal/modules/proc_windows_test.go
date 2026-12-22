@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/quardexus/dexus/internal/config"
+	"github.com/quardexus/dexus/tests/freeports"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
 )
@@ -26,7 +27,7 @@ const jobTreeHelperRole = "GO_WANT_DEXUS_JOB_TREE_HELPER"
 // even when Dexus is slow to assign the job: the module stays suspended until it
 // is assigned, so Stop ends the whole tree and frees the module directory.
 func TestModuleChildSpawnedAtOnceStaysInItsJob(t *testing.T) {
-	manager, moduleDir, childPIDFile := jobTreeModule(t, "job-tree", "parent", 35220)
+	manager, moduleDir, childPIDFile := jobTreeModule(t, "job-tree", "parent")
 	// The job waits until the child exists, which a module that runs before its job
 	// gets to; a suspended module cannot, and the wait ends after 5 s.
 	testHookBeforeAttach = func() {
@@ -50,7 +51,7 @@ func TestModuleChildSpawnedAtOnceStaysInItsJob(t *testing.T) {
 // time Dexus records the exit, the child is gone and the directory is free. A
 // stop that loses the race to that exit relies on the same guarantee.
 func TestModuleExitEndsItsChildBeforeItIsRecorded(t *testing.T) {
-	manager, moduleDir, childPIDFile := jobTreeModule(t, "job-exit", "orphaning-parent", 35240)
+	manager, moduleDir, childPIDFile := jobTreeModule(t, "job-exit", "orphaning-parent")
 	require.NoError(t, manager.StartModule("job-exit"))
 	t.Cleanup(manager.Shutdown)
 	manager.mu.RLock()
@@ -114,7 +115,7 @@ func atStackDepth(depth int, f func()) byte {
 
 // jobTreeModule installs a copy of this test binary as a module that runs the
 // given helper role.
-func jobTreeModule(t *testing.T, name, role string, port int) (*Manager, string, string) {
+func jobTreeModule(t *testing.T, name, role string) (*Manager, string, string) {
 	t.Helper()
 	moduleDir := filepath.Join(t.TempDir(), "installed", name)
 	require.NoError(t, os.MkdirAll(moduleDir, 0o755))
@@ -124,8 +125,9 @@ func jobTreeModule(t *testing.T, name, role string, port int) (*Manager, string,
 	require.NoError(t, copyTestExecutable(self, exe))
 	childPIDFile := filepath.Join(moduleDir, "child.pid")
 
+	start, end := freeports.Range(t, 11)
 	manager := NewManager(&config.Config{
-		Server:  config.ServerConfig{InternalStart: port, InternalEnd: port + 10},
+		Server:  config.ServerConfig{InternalStart: start, InternalEnd: end},
 		Modules: []config.Module{{Name: name, Command: exe, CommandArgs: []string{exe, "-test.run=TestModuleJobTreeHelper"}, WorkDir: moduleDir}},
 	})
 	manager.SetHostEnv(func(string, uint64) map[string]string {

@@ -9,11 +9,11 @@ import (
 	"net/http"
 	"os"
 	"strconv"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/quardexus/dexus/internal/config"
+	"github.com/quardexus/dexus/tests/freeports"
 )
 
 const endingHelperEnv = "GO_WANT_DEXUS_ENDING_HELPER"
@@ -24,22 +24,11 @@ func TestEndingHelper(t *testing.T) {
 	}
 }
 
-var onlyPorts atomic.Int32
-
 // onlyPort leaves the manager a single port, so each module gets the port of the last one.
 func onlyPort(t *testing.T, m *Manager) int {
 	t.Helper()
-	for range 100 {
-		port := 35500 + int(onlyPorts.Add(1))
-		listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
-		if err == nil {
-			_ = listener.Close()
-			m.portRange.start, m.portRange.end = port, port
-			return port
-		}
-	}
-	t.Fatal("no free port")
-	return 0
+	m.portRange.start, m.portRange.end = freeports.Range(t, 1)
+	return m.portRange.start
 }
 
 func startedInstance(t *testing.T, m *Manager, name string) *ModuleInstance {

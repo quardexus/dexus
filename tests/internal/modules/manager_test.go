@@ -12,11 +12,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/quardexus/dexus/internal/config"
 	"github.com/quardexus/dexus/internal/modules"
+	"github.com/quardexus/dexus/tests/freeports"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -27,12 +29,13 @@ const startTimeout = 3 * time.Minute
 func setupTestConfig(t *testing.T) *config.Config {
 	exPath, err := os.Executable()
 	require.NoError(t, err)
+	start, end := freeports.Range(t, 11)
 
 	return &config.Config{
 		Server: config.ServerConfig{
 			Port:          33787,
-			InternalStart: 34000,
-			InternalEnd:   34010,
+			InternalStart: start,
+			InternalEnd:   end,
 		},
 		Modules: []config.Module{
 			{
@@ -262,8 +265,8 @@ func TestManager_Autostart(t *testing.T) {
 
 func TestManager_PortAllocation(t *testing.T) {
 	cfg := setupTestConfig(t)
-	cfg.Server.InternalStart = 35000
-	cfg.Server.InternalEnd = 35000
+	port, _ := freeports.Range(t, 1)
+	cfg.Server.InternalStart, cfg.Server.InternalEnd = port, port
 	manager := modules.NewManager(cfg)
 
 	err := manager.StartModule("test-module")
@@ -279,7 +282,7 @@ func TestManager_PortAllocation(t *testing.T) {
 		return instance1.Status == modules.StatusRunning && instance1.Port != 0
 	}, startTimeout, 50*time.Millisecond)
 
-	assert.Equal(t, 35000, instance1.Port)
+	assert.Equal(t, port, instance1.Port)
 
 	secondModule := cfg.Modules[0]
 	secondModule.Name = "test-module-2"
@@ -297,14 +300,13 @@ func TestManager_PortAllocation(t *testing.T) {
 // listener owns the port — the module then got a port it could not bind.
 func TestManager_SkipsPortsHeldOnLoopback(t *testing.T) {
 	cfg := setupTestConfig(t)
-	squatter, err := net.Listen("tcp", "127.0.0.1:0")
+	taken, end := freeports.Range(t, 3)
+	squatter, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(taken)))
 	require.NoError(t, err)
 	defer squatter.Close()
-	taken := squatter.Addr().(*net.TCPAddr).Port
 
 	// Make the squatted port the only candidate the scan would reach first.
-	cfg.Server.InternalStart = taken
-	cfg.Server.InternalEnd = taken + 2
+	cfg.Server.InternalStart, cfg.Server.InternalEnd = taken, end
 	manager := modules.NewManager(cfg)
 
 	require.NoError(t, manager.StartModule("test-module"))
@@ -326,8 +328,6 @@ func TestManager_SkipsPortsHeldOnLoopback(t *testing.T) {
 // restarting at the bottom of the range.
 func TestManager_DoesNotReissueTheJustFreedPort(t *testing.T) {
 	cfg := setupTestConfig(t)
-	cfg.Server.InternalStart = 35200
-	cfg.Server.InternalEnd = 35204
 	manager := modules.NewManager(cfg)
 
 	require.NoError(t, manager.StartModule("test-module"))
@@ -378,8 +378,7 @@ func TestManager_PassesAliasScopedArgsEnvironmentAndSecrets(t *testing.T) {
 	dir := t.TempDir()
 	cfg, err := config.LoadFromFile(filepath.Join(dir, "dexus.yml"))
 	require.NoError(t, err)
-	cfg.Server.InternalStart = 35100
-	cfg.Server.InternalEnd = 35110
+	cfg.Server.InternalStart, cfg.Server.InternalEnd = freeports.Range(t, 11)
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	require.NoError(t, cfg.AddModule(config.Module{Name: "profile-test", Command: executable}))
@@ -448,8 +447,7 @@ func TestManager_SignsInitWithPerStartSecret(t *testing.T) {
 	dir := t.TempDir()
 	cfg, err := config.LoadFromFile(filepath.Join(dir, "dexus.yml"))
 	require.NoError(t, err)
-	cfg.Server.InternalStart = 35200
-	cfg.Server.InternalEnd = 35210
+	cfg.Server.InternalStart, cfg.Server.InternalEnd = freeports.Range(t, 11)
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	require.NoError(t, cfg.AddModule(config.Module{

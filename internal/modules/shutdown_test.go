@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/quardexus/dexus/internal/config"
+	"github.com/quardexus/dexus/tests/freeports"
 )
 
 // A module start can take seconds on a slow or loaded machine: the antivirus scans every fresh executable.
@@ -36,8 +37,9 @@ func shutdownManager(t *testing.T, native bool) *Manager {
 		module.CommandArgs = []string{self, "-test.run=^TestShutdownHelper$"}
 	}
 	later := config.Module{Name: "later", WorkDir: root, Autostart: true}
+	start, end := freeports.Range(t, 11)
 	m := NewManager(&config.Config{
-		Server:  config.ServerConfig{InternalStart: 35300, InternalEnd: 35340, ModuleLeaseDir: filepath.Join(root, "leases")},
+		Server:  config.ServerConfig{InternalStart: start, InternalEnd: end, ModuleLeaseDir: filepath.Join(root, "leases")},
 		Modules: []config.Module{module, later},
 	})
 	m.SetHostEnv(func(string, uint64) map[string]string { return map[string]string{shutdownHelperEnv: "1"} })

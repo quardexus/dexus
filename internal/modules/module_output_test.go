@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/quardexus/dexus/internal/config"
+	"github.com/quardexus/dexus/tests/freeports"
 )
 
 const outputHelperEnv = "GO_WANT_DEXUS_OUTPUT_HELPER"
@@ -25,8 +26,9 @@ func outputManager(t *testing.T, role string, env map[string]string) *Manager {
 	if err != nil {
 		t.Fatal(err)
 	}
+	start, end := freeports.Range(t, 11)
 	m := NewManager(&config.Config{
-		Server: config.ServerConfig{InternalStart: 35400, InternalEnd: 35440},
+		Server: config.ServerConfig{InternalStart: start, InternalEnd: end},
 		Modules: []config.Module{{Name: "demo", Command: self, WorkDir: t.TempDir(),
 			CommandArgs: []string{self, "-test.run=^TestOutputHelper$"}}},
 	})

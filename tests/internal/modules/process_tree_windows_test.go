@@ -17,6 +17,7 @@ import (
 
 	"github.com/quardexus/dexus/internal/config"
 	"github.com/quardexus/dexus/internal/modules"
+	"github.com/quardexus/dexus/tests/freeports"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
 )
@@ -33,10 +34,11 @@ func TestManager_StopWaitsForEntireWindowsProcessTree(t *testing.T) {
 	require.NoError(t, copyExecutable(sourceExecutable, moduleExecutable))
 
 	readyFile := filepath.Join(moduleDir, "child.ready")
+	start, end := freeports.Range(t, 11)
 	cfg := &config.Config{
 		Server: config.ServerConfig{
-			InternalStart: 35200,
-			InternalEnd:   35210,
+			InternalStart: start,
+			InternalEnd:   end,
 		},
 		Modules: []config.Module{
 			{

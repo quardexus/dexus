@@ -14,6 +14,7 @@ import (
 
 	"github.com/quardexus/dexus/dockerclient"
 	"github.com/quardexus/dexus/internal/config"
+	"github.com/quardexus/dexus/tests/freeports"
 )
 
 func containerVerifierManager(t *testing.T) *Manager {
@@ -27,8 +28,9 @@ func containerVerifierManager(t *testing.T) *Manager {
 		Endpoint: "npipe:////./pipe/verifier-test", DaemonID: "verifier-test", Version: "1.0", OS: "linux", Arch: "amd64", Status: "ready"}
 	spec := &dockerclient.ModuleSpec{Environment: env, ArchivePath: filepath.Join(app, "image.tar"), ArchiveSHA256: strings.Repeat("c", 64),
 		ImageID: "sha256:" + strings.Repeat("b", 64), Target: "docker-linux-amd64", Port: 8080, Args: []string{}}
+	start, end := freeports.Range(t, 11)
 	cfg := &config.Config{
-		Server: config.ServerConfig{InternalStart: 34650, InternalEnd: 34660, ModuleLeaseDir: filepath.Join(root, "leases")},
+		Server: config.ServerConfig{InternalStart: start, InternalEnd: end, ModuleLeaseDir: filepath.Join(root, "leases")},
 		Modules: []config.Module{{Name: "demo", Command: "container", WorkDir: app,
 			RuntimePolicy: &config.RuntimePolicy{ReadinessKind: "http", ReadinessPath: "/health", ReadinessTimeoutMS: 5000, AppDir: app, Container: spec}}},
 	}
