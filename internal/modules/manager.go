@@ -111,6 +111,7 @@ type ModuleInstance struct {
 	guard               moduleProcessGuard
 	lease               io.Closer
 	readinessFailed     bool
+	portReleased        bool
 	containerHandle     *dockerclient.ModuleHandle
 	containerCleanupErr error
 }
@@ -480,7 +481,7 @@ func (m *Manager) StopModule(name string) error {
 	if instance.Status == StatusError && instance.Process == nil && !containerRetry {
 		// Only the record of an ended process is left: stopping clears it.
 		// The error keeps the wording callers already treat as "stopped".
-		m.releasePort(instance.Port)
+		m.releaseInstancePort(instance)
 		delete(m.modules, name)
 		m.mu.Unlock()
 		return fmt.Errorf("module %s is not running", name)
@@ -548,7 +549,7 @@ func (m *Manager) StopModule(name string) error {
 			// here is safe precisely because allocatePort probes the loopback
 			// address: if the stubborn process is still holding the port, the
 			// next allocation skips it instead of handing out a busy one.
-			m.releasePort(instance.Port)
+			m.releaseInstancePort(instance)
 		}
 		m.mu.Unlock()
 		return stopErr
@@ -571,7 +572,7 @@ func (m *Manager) StopModule(name string) error {
 	// cleaned up (process exit raced with the stop) or a restart replaced the
 	// entry, do not free another instance's port or delete its entry.
 	if cur, ok := m.modules[name]; ok && cur == instance {
-		m.releasePort(instance.Port)
+		m.releaseInstancePort(instance)
 		delete(m.modules, name)
 	}
 	m.mu.Unlock()
@@ -645,7 +646,7 @@ func (m *Manager) runModule(instance *ModuleInstance) {
 		// the entry) or a restart that replaced the entry with a fresh instance
 		// must not have its port freed or its entry deleted here.
 		if cur, ok := m.modules[instance.Name]; ok && cur == instance {
-			m.releasePort(instance.Port)
+			m.releaseInstancePort(instance)
 			// A process that failed to launch or ended on its own keeps its
 			// record (status, last error, captured output) until the next start
 			// or stop, so an embedding host can tell why it is not running.
@@ -981,6 +982,14 @@ func (m *Manager) portBounds() (int, int) {
 // releasePort frees up a port.
 func (m *Manager) releasePort(port int) {
 	delete(m.portRange.used, port)
+}
+
+// releaseInstancePort frees the port once: later it may belong to another module.
+func (m *Manager) releaseInstancePort(instance *ModuleInstance) {
+	if !instance.portReleased {
+		instance.portReleased = true
+		m.releasePort(instance.Port)
+	}
 }
 
 // Shutdown gracefully stops all running modules and refuses every later start.

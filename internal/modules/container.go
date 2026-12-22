@@ -30,7 +30,8 @@ func (m *Manager) runContainerModule(instance *ModuleInstance) {
 			instance.Status = StatusStopped
 		}
 		if cleanupErr == nil {
-			m.releasePort(instance.Port)
+			m.releaseInstancePort(instance)
+			instance.Port = 0
 		}
 		m.mu.Unlock()
 		// Unknown daemon-side effects retain the cross-process removal lease.

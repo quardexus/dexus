@@ -129,3 +129,53 @@ func endFakeContainer(t *testing.T, m *Manager, state string) {
 		t.Fatal(err)
 	}
 }
+
+// By the second release the port can belong to the next module.
+func TestModuleReleasesItsPortOnlyOnce(t *testing.T) {
+	t.Parallel()
+	reserveForNext := func(t *testing.T, m *Manager, port int) {
+		t.Helper()
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if next, err := m.allocatePort(); err != nil || next != port {
+			t.Fatalf("the freed port did not go to the next module: %d, %v", next, err)
+		}
+	}
+	requireReserved := func(t *testing.T, m *Manager, port int) {
+		t.Helper()
+		m.mu.RLock()
+		defer m.mu.RUnlock()
+		if !m.portRange.used[port] {
+			t.Fatal("the port of the next module was released with the last one")
+		}
+	}
+
+	t.Run("container that ended is stopped", func(t *testing.T) {
+		m := containerVerifierManager(t) // without an archive verifier the start fails
+		port := onlyPort(t, m)
+		awaitEnd(t, startedInstance(t, m, "demo"))
+		if status, err := m.GetModuleStatus("demo"); err != nil || status.Status != StatusError || status.Port != 0 {
+			t.Errorf("record of the ended container: %+v, %v", status, err)
+		}
+		reserveForNext(t, m, port)
+		if err := m.StopModule("demo"); err != nil {
+			t.Fatal(err)
+		}
+		requireReserved(t, m, port)
+	})
+	t.Run("native module ends after its stop timed out", func(t *testing.T) {
+		m := shutdownManager(t, true)
+		port := onlyPort(t, m)
+		check := newGate()
+		m.SetLaunchValidator(func(string) error { check.pass(); return nil })
+		instance := startedInstance(t, m, "demo")
+		<-check.entered
+		if err := m.StopModule("demo"); err == nil {
+			t.Fatal("stop did not report the start that hangs")
+		}
+		reserveForNext(t, m, port)
+		close(check.opened)
+		awaitEnd(t, instance)
+		requireReserved(t, m, port)
+	})
+}
