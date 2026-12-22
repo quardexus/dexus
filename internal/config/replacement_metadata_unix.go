@@ -7,12 +7,15 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"syscall"
 
 	"golang.org/x/sys/unix"
 )
+
+var listExtendedAttributes = unix.Flistxattr
 
 func copyReplacementMetadata(path string, expected os.FileInfo, target *os.File) error {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
@@ -45,7 +48,10 @@ func copyReplacementMetadata(path string, expected os.FileInfo, target *os.File)
 		}
 	}
 
-	size, err := unix.Flistxattr(fd, nil)
+	size, err := listExtendedAttributes(fd, nil)
+	if errors.Is(err, errors.ErrUnsupported) {
+		return nil // the file system has none
+	}
 	if err != nil {
 		return fmt.Errorf("list persistence extended attributes: %w", err)
 	}
@@ -53,7 +59,7 @@ func copyReplacementMetadata(path string, expected os.FileInfo, target *os.File)
 		return nil
 	}
 	names := make([]byte, size)
-	n, err := unix.Flistxattr(fd, names)
+	n, err := listExtendedAttributes(fd, names)
 	if err != nil {
 		return fmt.Errorf("read persistence extended attribute names: %w", err)
 	}
