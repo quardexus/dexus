@@ -293,9 +293,16 @@ func (s *Server) moduleConsoleCommand(name string) (*exec.Cmd, error) {
 	if err != nil || string(instance.Status) != "running" {
 		return nil, fmt.Errorf("module %q must be running before its CLI can be opened", name)
 	}
+	expand := func(value string) string {
+		return strings.NewReplacer(
+			"${PORT}", fmt.Sprint(instance.Port),
+			"${APP_DIR}", module.WorkDir,
+			"${APP_NAME}", module.Name,
+		).Replace(value)
+	}
 	parts := append([]string(nil), module.CommandArgs...)
 	if len(parts) == 0 {
-		if _, statErr := os.Stat(module.Command); statErr == nil {
+		if _, statErr := os.Stat(expand(module.Command)); statErr == nil {
 			parts = []string{module.Command}
 		} else {
 			parts = strings.Fields(module.Command)
@@ -303,13 +310,6 @@ func (s *Server) moduleConsoleCommand(name string) (*exec.Cmd, error) {
 	}
 	if len(parts) == 0 {
 		return nil, fmt.Errorf("module %q has no native command for its CLI", name)
-	}
-	expand := func(value string) string {
-		return strings.NewReplacer(
-			"${PORT}", fmt.Sprint(instance.Port),
-			"${APP_DIR}", module.WorkDir,
-			"${APP_NAME}", module.Name,
-		).Replace(value)
 	}
 	for index := range parts {
 		parts[index] = expand(parts[index])
