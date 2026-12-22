@@ -187,6 +187,9 @@ type Config struct {
 	// lifetime only (e.g. from the host's own command line). They are appended
 	// after the persisted launch profile at resolve time and are never saved.
 	sessionArgs map[string][]string `yaml:"-"`
+	// Values from the environment and what they replaced, which a save writes back.
+	hostFromEnv, savedHost string `yaml:"-"`
+	portFromEnv, savedPort int    `yaml:"-"`
 }
 
 const DefaultConfigFile = "dexus.yml"
@@ -273,6 +276,13 @@ func (c *Config) SaveToFile(filename string) error {
 	// Zero legacy fields so they are omitted by yaml (omitempty)
 	wc.Server.InternalStart = 0
 	wc.Server.InternalEnd = 0
+	// A value that differs from the environment's was changed since the load.
+	if c.hostFromEnv != "" && c.Server.Host == c.hostFromEnv {
+		wc.Server.Host = c.savedHost
+	}
+	if c.portFromEnv != 0 && c.Server.Port == c.portFromEnv {
+		wc.Server.Port = c.savedPort
+	}
 
 	data, err := yaml.Marshal(&wc)
 	if err != nil {
@@ -509,13 +519,12 @@ func (c *Config) UpdateModuleConsole(name string, declaration *consolekit.Declar
 
 // createDefaultConfig generates a configuration with example modules.
 func createDefaultConfig() *Config {
-	return &Config{
+	cfg := &Config{
 		Server: ServerConfig{
-			Host:          getEnv("DEXUS_HOST", "127.0.0.1"),
-			Port:          getEnvAsInt("DEXUS_PORT", 33787),
+			Host:          "127.0.0.1",
+			Port:          33787,
 			InternalStart: 34000,
 			InternalEnd:   34999,
-			AdminToken:    strings.TrimSpace(os.Getenv(AdminTokenEnv)),
 		},
 		Modules:        []Module{},
 		LaunchProfiles: map[string]LaunchProfile{},
@@ -523,14 +532,18 @@ func createDefaultConfig() *Config {
 		secretsPath:    secretsPathForConfig(DefaultConfigFile),
 		moduleSecrets:  map[string]map[string]string{},
 	}
+	applyEnvironmentOverrides(cfg)
+	return cfg
 }
 
 // applyEnvironmentOverrides allows setting server port via environment variables.
 func applyEnvironmentOverrides(cfg *Config) {
 	if host := os.Getenv("DEXUS_HOST"); host != "" {
+		cfg.hostFromEnv, cfg.savedHost = host, cfg.Server.Host
 		cfg.Server.Host = host
 	}
 	if port := getEnvAsInt("DEXUS_PORT", 0); port != 0 {
+		cfg.portFromEnv, cfg.savedPort = port, cfg.Server.Port
 		cfg.Server.Port = port
 	}
 	// Assign only when set: an unconditional assignment would discard the token
@@ -538,13 +551,6 @@ func applyEnvironmentOverrides(cfg *Config) {
 	if token := strings.TrimSpace(os.Getenv(AdminTokenEnv)); token != "" {
 		cfg.Server.AdminToken = token
 	}
-}
-
-func getEnv(key, defaultValue string) string {
-	if value := os.Getenv(key); value != "" {
-		return value
-	}
-	return defaultValue
 }
 
 // getEnvAsInt is a helper to read an environment variable as an integer.
