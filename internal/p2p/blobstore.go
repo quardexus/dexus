@@ -57,7 +57,7 @@ func (s *BlobStore) Put(r io.Reader) (BlobRef, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return BlobRef{}, err
 	}
-	if _, err := os.Stat(path); os.IsNotExist(err) {
+	if _, err := os.Stat(path); err != nil {
 		if err := os.Rename(tmpPath, path); err != nil {
 			return BlobRef{}, err
 		}
