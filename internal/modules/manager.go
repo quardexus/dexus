@@ -42,6 +42,8 @@ const (
 
 	maxLogLines       = 1000
 	moduleStopTimeout = 5 * time.Second
+	// For a child that keeps an ended module's output open; shorter than moduleStopTimeout.
+	moduleOutputTimeout = 2 * time.Second
 
 	// Fallback bounds for the engine's internal port range, matching the config
 	// defaults. They apply when a Config reaches the manager without a usable
@@ -192,11 +194,13 @@ func (lw *lineWriter) Write(p []byte) (int, error) {
 		lw.buf = lw.buf[idx+1:]
 		lw.instance.appendLog(line, lw.prefix)
 	}
+	// An error would close the module's own output, which is not at fault here.
 	if lw.passthru != nil {
 		if lw.manager != nil {
-			return lw.manager.writePassthrough(lw.passthru, p)
+			_, _ = lw.manager.writePassthrough(lw.passthru, p)
+		} else {
+			_, _ = lw.passthru.Write(p)
 		}
-		return lw.passthru.Write(p)
 	}
 	return len(p), nil
 }
@@ -714,6 +718,7 @@ func (m *Manager) runModule(instance *ModuleInstance) {
 
 	cmd := exec.CommandContext(instance.ctx, commandPath, parts[1:]...)
 	cmd.SysProcAttr = sysProcAttr()
+	cmd.WaitDelay = moduleOutputTimeout
 	cmd.Env = moduleEnvironment(instance)
 
 	// Use explicit workdir if set, otherwise derive from command path.
@@ -787,6 +792,9 @@ func (m *Manager) runModule(instance *ModuleInstance) {
 	}
 
 	waitErr := cmd.Wait()
+	if errors.Is(waitErr, exec.ErrWaitDelay) {
+		waitErr = nil // the process itself ended without an error
+	}
 	if instance.ctx.Err() == nil {
 		log.Printf("[WARNING] Module %s exited unexpectedly: %v", instance.Name, waitErr)
 		m.mu.Lock()

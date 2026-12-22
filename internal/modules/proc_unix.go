@@ -46,6 +46,7 @@ func (g *unixProcessGuard) terminateAndWait(_ time.Duration) error {
 	return killModuleProcess(g.process)
 }
 
+// close ends what the module left in its process group, as closing the job does on Windows.
 func (g *unixProcessGuard) close() error {
-	return nil
+	return killModuleProcess(g.process)
 }
