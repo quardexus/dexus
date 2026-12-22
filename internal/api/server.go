@@ -150,11 +150,11 @@ func recoverPanics(console *consoleout.Output) gin.HandlerFunc {
 func (s *Server) ensureP2PNode() (*p2p.Node, error) {
 	s.p2pMu.Lock()
 	defer s.p2pMu.Unlock()
-	if s.p2pNode != nil {
-		return s.p2pNode, nil
-	}
 	if s.p2pClosed {
 		return nil, errors.New("P2P is shut down")
+	}
+	if s.p2pNode != nil {
+		return s.p2pNode, nil
 	}
 	node, err := p2p.NewNode(s.p2pConfig)
 	if err != nil {

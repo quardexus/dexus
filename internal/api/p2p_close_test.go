@@ -100,9 +100,22 @@ func TestShutdownClosesP2PConnections(t *testing.T) {
 		t.Fatalf("closing a peer that answers took %v", took)
 	}
 	requireClosedByServer(t, "the peer connection", read)
-	requireClosedByServer(t, "a connection after the shutdown",
-		readP2PTest(connectP2PTest(t, httpServer, node), 10*time.Second))
+	requireP2PRefused(t, httpServer)
 	server.Shutdown()
+}
+
+func requireP2PRefused(t *testing.T, httpServer *httptest.Server) {
+	t.Helper()
+	for _, path := range []string{"/v1/p2p/status", "/v1/p2p/ws"} {
+		response, err := http.Get(httpServer.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = response.Body.Close()
+		if response.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("%s after the shutdown = %d, want 503", path, response.StatusCode)
+		}
+	}
 }
 
 // A peer may never answer the close, for example after a network failure.
@@ -122,12 +135,5 @@ func TestShutdownDoesNotWaitForASilentPeer(t *testing.T) {
 func TestShutdownWithoutP2PDoesNotStartIt(t *testing.T) {
 	server, httpServer := p2pTestServer(t)
 	server.Shutdown()
-	response, err := http.Get(httpServer.URL + "/v1/p2p/status")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = response.Body.Close()
-	if response.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("P2P status after the shutdown = %d, want 503", response.StatusCode)
-	}
+	requireP2PRefused(t, httpServer)
 }
