@@ -774,12 +774,15 @@ func (m *Manager) runModule(instance *ModuleInstance) {
 	m.mu.Unlock()
 	log.Printf("[INFO] Module %s process started (PID: %d); waiting for port %d", instance.Name, cmd.Process.Pid, instance.Port)
 
-	readyCtx, cancelReady := context.WithCancel(instance.ctx)
-	defer cancelReady()
-	go m.waitModuleReady(readyCtx, instance)
+	// Both end before the port is released, which another module may get next.
+	processCtx, processEnded := context.WithCancel(instance.ctx)
+	var probes sync.WaitGroup
+	defer probes.Wait()
+	defer processEnded()
+	probes.Go(func() { m.waitModuleReady(processCtx, instance) })
 
 	if instance.RuntimePolicy == nil || instance.RuntimePolicy.ReadinessKind != "process" {
-		go m.initModule(instance.ctx, instance)
+		probes.Go(func() { m.initModule(processCtx, instance) })
 	}
 
 	waitErr := cmd.Wait()

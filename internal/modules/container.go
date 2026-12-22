@@ -8,6 +8,7 @@ import (
 	"github.com/quardexus/dexus/dockerclient"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -81,8 +82,13 @@ func (m *Manager) runContainerModule(instance *ModuleInstance) {
 	m.mu.Lock()
 	instance.StartTime = time.Now()
 	m.mu.Unlock()
-	go m.waitStructuredModuleReady(instance.ctx, instance)
-	go m.initModule(instance.ctx, instance)
+	// Both end before the port is released, which another module may get next.
+	containerCtx, containerEnded := context.WithCancel(instance.ctx)
+	var probes sync.WaitGroup
+	defer probes.Wait()
+	defer containerEnded()
+	probes.Go(func() { m.waitStructuredModuleReady(containerCtx, instance) })
+	probes.Go(func() { m.initModule(containerCtx, instance) })
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	lastLogs := map[string]bool{}
