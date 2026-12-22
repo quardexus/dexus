@@ -699,18 +699,12 @@ func (m *Manager) runModule(instance *ModuleInstance) {
 	}()
 
 	// Build argv: prefer explicit CommandArgs (from a YAML sequence) so paths
-	// containing spaces stay as single arguments. A scalar that names an
-	// existing executable path is also one argument, as in the native console
-	// launcher; only legacy command strings are word-split. Runtime placeholders
-	// are interpolated either way, and host-owned args for this exact app alias
+	// containing spaces stay as single arguments. Runtime placeholders are
+	// interpolated either way, and host-owned args for this exact app alias
 	// are appended afterwards.
 	parts := slices.Clone(instance.CommandArgs)
 	if len(parts) == 0 {
-		if _, err := os.Stat(expandRuntimeValue(instance.Command, instance)); err == nil {
-			parts = []string{instance.Command}
-		} else {
-			parts = strings.Fields(instance.Command)
-		}
+		parts = SplitCommand(instance.Command, instance.WorkDir, func(value string) string { return expandRuntimeValue(value, instance) })
 	}
 	parts = append(parts, instance.LaunchArgs...)
 	for i := range parts { // only now, or a folder with spaces would be split
@@ -724,23 +718,14 @@ func (m *Manager) runModule(instance *ModuleInstance) {
 		return
 	}
 
-	commandPath := parts[0]
-	if strings.HasPrefix(commandPath, "./") || strings.HasPrefix(commandPath, ".\\") {
-		// Resolve relative to CWD (where dexus.yml lives), not the executable.
-		cwd, err := os.Getwd()
-		if err != nil {
-			m.logf("[ERROR] Cannot determine working directory: %v", err)
-			m.mu.Lock()
-			instance.Status = StatusError
-			instance.LastError = "could not determine working directory"
-			m.mu.Unlock()
-			return
-		}
-		commandPath = filepath.Join(cwd, commandPath[2:])
-	} else if !filepath.IsAbs(commandPath) && instance.WorkDir != "" && strings.ContainsAny(commandPath, `/\`) {
-		// Package commands such as "bin/tool.exe --flag" are relative to the
-		// installed module directory.
-		commandPath = filepath.Join(instance.WorkDir, commandPath)
+	commandPath, err := ProgramPath(parts[0], instance.WorkDir)
+	if err != nil {
+		m.logf("[ERROR] Cannot determine working directory: %v", err)
+		m.mu.Lock()
+		instance.Status = StatusError
+		instance.LastError = "could not determine working directory"
+		m.mu.Unlock()
+		return
 	}
 
 	cmd := exec.CommandContext(instance.ctx, commandPath, parts[1:]...)
@@ -875,6 +860,30 @@ func (m *Manager) waitModuleReady(ctx context.Context, instance *ModuleInstance)
 		case <-ticker.C:
 		}
 	}
+}
+
+// SplitCommand splits a command into words. One that names an existing program
+// stays whole, so the path can contain spaces.
+func SplitCommand(command, workDir string, expand func(string) string) []string {
+	if path, err := ProgramPath(expand(command), workDir); err == nil && filepath.IsAbs(path) {
+		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+			return []string{command}
+		}
+	}
+	return strings.Fields(command)
+}
+
+// ProgramPath finds the program of a module: "./" starts at the engine's folder,
+// where dexus.yml lies, any other relative path at the module's. A bare name is
+// left to the search path.
+func ProgramPath(program, workDir string) (string, error) {
+	if strings.HasPrefix(program, "./") || strings.HasPrefix(program, ".\\") {
+		return filepath.Abs(program[2:])
+	}
+	if !filepath.IsAbs(program) && workDir != "" && strings.ContainsAny(program, `/\`) {
+		return filepath.Join(workDir, program), nil
+	}
+	return program, nil
 }
 
 func expandRuntimeValue(value string, instance *ModuleInstance) string {

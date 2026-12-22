@@ -26,6 +26,12 @@ const (
 
 // A command that names one executable is not split at the spaces in its path.
 func TestModuleConsoleKeepsSpacesInTheCommandPath(t *testing.T) {
+	for name, folder := range map[string]string{"from the placeholder": "${APP_DIR}/bin", "from the module folder": "bin"} {
+		t.Run(name, func(t *testing.T) { moduleConsoleKeepsSpaces(t, folder) })
+	}
+}
+
+func moduleConsoleKeepsSpaces(t *testing.T, folder string) {
 	dir := filepath.Join(t.TempDir(), "my apps", "demo")
 	filename := "native helper"
 	if runtime.GOOS == "windows" {
@@ -37,7 +43,7 @@ func TestModuleConsoleKeepsSpacesInTheCommandPath(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(srv.Shutdown)
 	selector := "-test.run=^TestConsoleCommandHelper$"
-	command := filepath.Join("${APP_DIR}", "bin", filename)
+	command := filepath.Join(filepath.FromSlash(folder), filename)
 	console := &consolekit.Declaration{Schema: consolekit.SchemaVersion, Mode: consolekit.ModeNative,
 		Renderer: consolekit.RendererPlain, Args: []string{selector, "--", "--console"}}
 	require.NoError(t, srv.RegisterModuleWithConsole("demo", "1.0.0", command, dir, false, false, console))

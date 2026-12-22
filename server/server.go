@@ -307,11 +307,7 @@ func (s *Server) moduleConsoleCommand(name string) (*exec.Cmd, error) {
 	}
 	parts := append([]string(nil), module.CommandArgs...)
 	if len(parts) == 0 {
-		if _, statErr := os.Stat(expand(module.Command)); statErr == nil {
-			parts = []string{module.Command}
-		} else {
-			parts = strings.Fields(module.Command)
-		}
+		parts = modules.SplitCommand(module.Command, module.WorkDir, expand)
 	}
 	if len(parts) == 0 {
 		return nil, fmt.Errorf("module %q has no native command for its CLI", name)
@@ -322,11 +318,9 @@ func (s *Server) moduleConsoleCommand(name string) (*exec.Cmd, error) {
 	for _, argument := range module.Console.Args {
 		parts = append(parts, expand(argument))
 	}
-	commandPath := parts[0]
-	if (strings.HasPrefix(commandPath, "./") || strings.HasPrefix(commandPath, ".\\")) && module.WorkDir != "" {
-		commandPath = filepath.Join(module.WorkDir, commandPath[2:])
-	} else if !filepath.IsAbs(commandPath) && module.WorkDir != "" && strings.ContainsAny(commandPath, `/\`) {
-		commandPath = filepath.Join(module.WorkDir, commandPath)
+	commandPath, err := modules.ProgramPath(parts[0], module.WorkDir)
+	if err != nil {
+		return nil, err
 	}
 	command := exec.Command(commandPath, parts[1:]...)
 	command.Dir = module.WorkDir
