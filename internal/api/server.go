@@ -70,10 +70,6 @@ type ModuleResponse struct {
 	Parameters map[string]interface{} `json:"parameters,omitempty"`
 }
 
-type ModuleActionRequest struct {
-	Action string `json:"action"`
-}
-
 type AutostartRequest struct {
 	Autostart bool `json:"autostart"`
 }
@@ -467,14 +463,6 @@ func (s *Server) handleHealth(c *gin.Context) {
 		"modules_total":   s.config.ModuleCount(),
 		"modules_running": runningCount,
 	})
-}
-
-func (s *Server) Start() error {
-	if err := s.config.Server.ValidateExposure(); err != nil {
-		return err
-	}
-	addr := s.config.Server.ListenAddress()
-	return s.router.Run(addr)
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {

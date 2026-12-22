@@ -9,7 +9,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func replaceFileDurable(source, target string, targetExists bool) error {
+func replaceFileDurable(source, target string) error {
 	sourcePtr, err := windows.UTF16PtrFromString(source)
 	if err != nil {
 		return err

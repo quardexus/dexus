@@ -269,7 +269,7 @@ func atomicWriteFileWithOptions(filename string, data []byte, mode os.FileMode, 
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := replaceFileForAtomicWrite(tmpName, filename, targetExists); err != nil {
+	if err := replaceFileForAtomicWrite(tmpName, filename); err != nil {
 		return err
 	}
 	replaced = true

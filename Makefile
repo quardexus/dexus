@@ -4,7 +4,6 @@
 BINARY_NAME=dexus
 MAIN_PATH=./cmd/dexus
 BUILD_DIR=./build
-GO_FILES=$(shell find . -name "*.go" -type f)
 COVERAGE_PKGS=$(shell go list ./... | grep -v -E '/tests|/cmd/dexus' | paste -sd, -)
 
 # Default targets

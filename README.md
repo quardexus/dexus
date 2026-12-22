@@ -137,7 +137,7 @@ launch_profiles:
 ├── dockerclient/       # Docker daemon discovery, offline images, container runtime
 ├── internal/
 │   ├── api/            # HTTP control plane, admin auth, browser CSRF gate
-│   ├── authtoken/      # Constant-time bearer token validation
+│   ├── authtoken/      # Random bearer tokens
 │   ├── config/         # YAML config, atomic writes, launch profiles, argv/runtime policy
 │   ├── consoleout/     # Engine output that never waits for a blocked console
 │   ├── consoletext/    # Safe terminal text sanitization

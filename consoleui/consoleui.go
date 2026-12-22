@@ -46,14 +46,6 @@ type Options struct {
 	Context   context.Context
 }
 
-const (
-	// EnvConsole tells native modules that a terminal host is active.
-	EnvConsole = consolekit.EnvConsole
-	// EnvRenderer lets modules select a pseudographic renderer instead of a
-	// browser-oriented or plain-log presentation when they provide one.
-	EnvRenderer = consolekit.EnvRenderer
-)
-
 // EnableModuleEnvironment marks subsequently started child modules as hosted
 // by the shared pseudographic console. Existing modules still have their logs
 // and lifecycle rendered by the generic host panels.
@@ -435,11 +427,4 @@ func onOff(enabled bool) string {
 		return "on"
 	}
 	return "off"
-}
-
-func max(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
 }

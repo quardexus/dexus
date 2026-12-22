@@ -169,7 +169,7 @@ func (s ServerConfig) IsLoopback() bool {
 //
 // mu guards concurrent access to Modules: writers (AddModule, RemoveModule,
 // UpdateModule*) take the write lock for the find+mutate+persist sequence,
-// while readers (FindModule, SnapshotModules) take the read lock. The field is
+// while readers (SnapshotModules) take the read lock. The field is
 // unexported so yaml (un)marshalling ignores it.
 type Config struct {
 	Server         ServerConfig                 `yaml:"server"`
@@ -296,16 +296,6 @@ func (c *Config) SaveToFile(filename string) error {
 		return fmt.Errorf("atomically persist config: %w", err)
 	}
 	return nil
-}
-
-// FindModule retrieves a module's configuration by its name.
-//
-// It returns a pointer into the underlying slice; callers must not mutate the
-// returned Module concurrently with the writer methods. Use it for reads.
-func (c *Config) FindModule(name string) *Module {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.findModuleLocked(name)
 }
 
 // findModuleLocked finds a module without locking. Callers must hold c.mu

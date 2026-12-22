@@ -86,7 +86,7 @@ func TestAtomicWriteFileReplaceFailurePreservesOldBytesAndCleansTemp(t *testing.
 		t.Fatal(err)
 	}
 	originalReplace := replaceFileForAtomicWrite
-	replaceFileForAtomicWrite = func(string, string, bool) error { return errors.New("injected replace failure") }
+	replaceFileForAtomicWrite = func(string, string) error { return errors.New("injected replace failure") }
 	defer func() { replaceFileForAtomicWrite = originalReplace }()
 	if err := atomicWriteFile(path, []byte("new-complete"), 0o600); err == nil {
 		t.Fatal("atomic write unexpectedly succeeded")
@@ -175,7 +175,7 @@ func TestSecretAtomicWriteReportsCleanupFailureAndTruncatesTemp(t *testing.T) {
 	}
 	originalReplace := replaceFileForAtomicWrite
 	originalRemove := atomicWriteRemove
-	replaceFileForAtomicWrite = func(string, string, bool) error { return errors.New("injected replace failure") }
+	replaceFileForAtomicWrite = func(string, string) error { return errors.New("injected replace failure") }
 	atomicWriteRemove = func(string) error { return errors.New("injected cleanup failure") }
 	defer func() {
 		replaceFileForAtomicWrite = originalReplace
@@ -312,12 +312,12 @@ func TestRuntimeUpdateReportsFailedSecretCompensation(t *testing.T) {
 
 	originalReplace := replaceFileForAtomicWrite
 	calls := 0
-	replaceFileForAtomicWrite = func(source, target string, targetExists bool) error {
+	replaceFileForAtomicWrite = func(source, target string) error {
 		calls++
 		if calls >= 2 {
 			return errors.New("injected persistence failure")
 		}
-		return originalReplace(source, target, targetExists)
+		return originalReplace(source, target)
 	}
 	defer func() { replaceFileForAtomicWrite = originalReplace }()
 	newSecret := "new-secret"
@@ -380,12 +380,12 @@ func TestConfigAndSecretCommitMatrixRemainsReloadConsistent(t *testing.T) {
 						return nil
 					}
 					replaceCalls := 0
-					replaceFileForAtomicWrite = func(source, target string, targetExists bool) error {
+					replaceFileForAtomicWrite = func(source, target string) error {
 						replaceCalls++
 						if replaceCalls == 2 && !secretCommitted {
 							return errors.New("injected secret precommit failure")
 						}
-						return originalReplace(source, target, targetExists)
+						return originalReplace(source, target)
 					}
 					defer func() {
 						syncDirectoryAfterReplace = originalSync
