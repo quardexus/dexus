@@ -293,52 +293,90 @@ func TestConfigMutatorsRollBackWhenAtomicReplaceFails(t *testing.T) {
 	})
 }
 
-func TestRuntimeUpdateReportsFailedSecretCompensation(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "dexus.yml")
-	cfg, err := LoadFromFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cfg.AddModule(Module{Name: "app", Command: "old.exe"}); err != nil {
-		t.Fatal(err)
-	}
-	oldSecret := "old-secret"
-	if err := cfg.UpdateModuleRuntime("app", ModuleRuntimeUpdate{
-		Command: "old.exe", SecretEnv: map[string]*string{"TOKEN": &oldSecret},
-	}); err != nil {
-		t.Fatal(err)
-	}
+// The secrets were not written, and putting the old configuration back fails as well.
+func TestFailedSecretCompensationKeepsMemoryAsTheFiles(t *testing.T) {
+	for _, operation := range []string{"update", "remove"} {
+		for _, restored := range []bool{false, true} { // true: written, but its durability is not confirmed
+			t.Run(fmt.Sprintf("%s/restored=%t", operation, restored), func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), "dexus.yml")
+				cfg, err := LoadFromFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, name := range []string{"before", "app", "after"} {
+					if err := cfg.AddModule(Module{Name: name, Command: "old.exe"}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				oldSecret, newSecret := "old-secret", "new-secret"
+				if err := cfg.UpdateModuleRuntime("app", ModuleRuntimeUpdate{
+					Command: "old.exe", Args: []string{"--old"}, SecretEnv: map[string]*string{"TOKEN": &oldSecret},
+				}); err != nil {
+					t.Fatal(err)
+				}
 
-	originalReplace := replaceFileForAtomicWrite
-	calls := 0
-	replaceFileForAtomicWrite = func(source, target string) error {
-		calls++
-		if calls >= 2 {
-			return errors.New("injected persistence failure")
+				originalReplace, originalSync := replaceFileForAtomicWrite, syncDirectoryAfterReplace
+				restore := func() { replaceFileForAtomicWrite, syncDirectoryAfterReplace = originalReplace, originalSync }
+				defer restore()
+				writes := 0
+				replaceFileForAtomicWrite = func(source, target string) error {
+					writes++
+					if writes == 2 || writes == 3 && !restored {
+						return errors.New("injected persistence failure")
+					}
+					return originalReplace(source, target)
+				}
+				syncDirectoryAfterReplace = func(directory string) error {
+					if writes == 3 {
+						return errors.New("injected directory sync failure")
+					}
+					return originalSync(directory)
+				}
+				want := "restore config after app secrets failure"
+				if restored {
+					want = "restore config durability after app secrets failure"
+				}
+				if operation == "update" {
+					err = cfg.UpdateModuleRuntime("app", ModuleRuntimeUpdate{
+						Command: "new.exe", Args: []string{"--new"}, SecretEnv: map[string]*string{"TOKEN": &newSecret},
+					})
+				} else {
+					err = cfg.RemoveModule("app")
+				}
+				if err == nil || !strings.Contains(err.Error(), want) || writes != 3 {
+					t.Fatalf("compensation error after %d writes = %v", writes, err)
+				}
+
+				restore()
+				reloaded, err := LoadFromFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, config := range []*Config{cfg, reloaded} {
+					var names []string
+					for _, module := range config.SnapshotModules() {
+						names = append(names, module.Name)
+					}
+					app, exists := config.ResolveModule("app")
+					switch {
+					case operation == "remove" && !restored:
+						if exists || len(names) != 2 {
+							t.Fatalf("the files have no app, memory: %v", names)
+						}
+					case fmt.Sprint(names) != "[before app after]":
+						t.Fatalf("modules = %v", names)
+					default:
+						command, args := "old.exe", "[--old]"
+						if !restored {
+							command, args = "new.exe", "[--new]"
+						}
+						if app.Module.Command != command || fmt.Sprint(app.Args) != args || app.Env["TOKEN"] != oldSecret {
+							t.Fatalf("app = %#v, want command %q with %s and the old secret", app, command, args)
+						}
+					}
+				}
+			})
 		}
-		return originalReplace(source, target)
-	}
-	defer func() { replaceFileForAtomicWrite = originalReplace }()
-	newSecret := "new-secret"
-	err = cfg.UpdateModuleRuntime("app", ModuleRuntimeUpdate{
-		Command: "new.exe", SecretEnv: map[string]*string{"TOKEN": &newSecret},
-	})
-	if err == nil || !strings.Contains(err.Error(), "restore config after app secrets failure") {
-		t.Fatalf("compensation error = %v", err)
-	}
-	runtime, ok := cfg.ResolveModule("app")
-	if !ok || runtime.Module.Command != "new.exe" || runtime.Env["TOKEN"] != oldSecret {
-		t.Fatalf("failed update changed in-memory authority: %#v", runtime)
-	}
-	replaceFileForAtomicWrite = originalReplace
-	reloaded, reloadErr := LoadFromFile(path)
-	if reloadErr != nil {
-		t.Fatal(reloadErr)
-	}
-	reloadedRuntime, ok := reloaded.ResolveModule("app")
-	if !ok || reloadedRuntime.Module.Command != "new.exe" || reloadedRuntime.Env["TOKEN"] != oldSecret {
-		t.Fatalf("disk authority differs after failed compensation: %#v", reloadedRuntime)
 	}
 }
 

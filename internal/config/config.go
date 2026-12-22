@@ -5,7 +5,6 @@
 package config
 
 import (
-	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -393,55 +392,20 @@ func (c *Config) RemoveModule(name string) error {
 	oldProfile = cloneLaunchProfile(oldProfile)
 	oldSecrets, hadSecrets := c.moduleSecrets[name]
 	oldSecrets = cloneStringMap(oldSecrets)
-	c.Modules = append(c.Modules[:idx], c.Modules[idx+1:]...)
-	delete(c.LaunchProfiles, name)
+	remove := func() {
+		c.Modules = append(c.Modules[:idx], c.Modules[idx+1:]...)
+		delete(c.LaunchProfiles, name)
+	}
+	remove()
 	delete(c.moduleSecrets, name)
-	if err := c.SaveToFile(c.persistencePath()); err != nil {
-		if !writeWasCommitted(err) {
-			c.Modules = append(c.Modules, Module{})
-			copy(c.Modules[idx+1:], c.Modules[idx:])
-			c.Modules[idx] = oldModule
+	return c.saveChangeLocked(hadSecrets, configChange{
+		redo: remove,
+		undo: func() {
+			c.Modules = slices.Insert(c.Modules, idx, oldModule)
 			restoreProfile(c.LaunchProfiles, name, oldProfile, hadProfile)
-			restoreStringMap(c.moduleSecrets, name, oldSecrets, hadSecrets)
-			return err
-		}
-		if hadSecrets {
-			if secretErr := c.saveSecrets(); secretErr != nil {
-				if !writeWasCommitted(secretErr) {
-					restoreStringMap(c.moduleSecrets, name, oldSecrets, hadSecrets)
-				}
-				return errors.Join(err, fmt.Errorf("persist app secrets after committed config replacement: %w", secretErr))
-			}
-		}
-		return err
-	}
-	if hadSecrets {
-		if err := c.saveSecrets(); err != nil {
-			if writeWasCommitted(err) {
-				return err
-			}
-			removedModules := append([]Module(nil), c.Modules...)
-			removedProfiles := make(map[string]LaunchProfile, len(c.LaunchProfiles))
-			for alias, profile := range c.LaunchProfiles {
-				removedProfiles[alias] = cloneLaunchProfile(profile)
-			}
-			c.Modules = append(c.Modules, Module{})
-			copy(c.Modules[idx+1:], c.Modules[idx:])
-			c.Modules[idx] = oldModule
-			restoreProfile(c.LaunchProfiles, name, oldProfile, hadProfile)
-			restoreStringMap(c.moduleSecrets, name, oldSecrets, hadSecrets)
-			if restoreErr := c.SaveToFile(c.persistencePath()); restoreErr != nil {
-				if writeWasCommitted(restoreErr) {
-					return errors.Join(err, fmt.Errorf("restore config durability after app secrets failure: %w", restoreErr))
-				}
-				c.Modules = removedModules
-				c.LaunchProfiles = removedProfiles
-				return errors.Join(err, fmt.Errorf("restore config after app secrets failure: %w", restoreErr))
-			}
-			return err
-		}
-	}
-	return nil
+		},
+		undoSecrets: func() { restoreStringMap(c.moduleSecrets, name, oldSecrets, hadSecrets) },
+	})
 }
 
 // UpdateModuleParameters replaces the parameters map for a module and saves it.

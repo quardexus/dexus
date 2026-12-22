@@ -470,55 +470,71 @@ func (c *Config) UpdateModuleRuntime(name string, update ModuleRuntimeUpdate) er
 	} else {
 		c.LaunchProfiles[name] = profile
 	}
-	if err := c.SaveToFile(c.persistencePath()); err != nil {
-		if !writeWasCommitted(err) {
-			*module = oldModule
-			restoreProfile(c.LaunchProfiles, name, oldProfile, hadProfile)
-			return err
-		}
-		if update.SecretEnv != nil {
-			if len(secrets) == 0 {
-				delete(c.moduleSecrets, name)
-			} else {
-				c.moduleSecrets[name] = secrets
-			}
-			if secretErr := c.saveSecrets(); secretErr != nil {
-				if !writeWasCommitted(secretErr) {
-					restoreStringMap(c.moduleSecrets, name, oldSecrets, hadSecrets)
-				}
-				return errors.Join(err, fmt.Errorf("persist app secrets after committed config replacement: %w", secretErr))
-			}
-		}
-		return err
-	}
 	if update.SecretEnv != nil {
 		if len(secrets) == 0 {
 			delete(c.moduleSecrets, name)
 		} else {
 			c.moduleSecrets[name] = secrets
 		}
-		if err := c.saveSecrets(); err != nil {
-			if writeWasCommitted(err) {
-				return err
-			}
-			failedConfig := cloneModule(*module)
-			failedProfile, hadFailedProfile := c.LaunchProfiles[name]
-			failedProfile = cloneLaunchProfile(failedProfile)
+	}
+	newModule := cloneModule(*module)
+	newProfile, hasProfile := c.LaunchProfiles[name]
+	newProfile = cloneLaunchProfile(newProfile)
+	return c.saveChangeLocked(update.SecretEnv != nil, configChange{
+		redo: func() {
+			*module = newModule
+			restoreProfile(c.LaunchProfiles, name, newProfile, hasProfile)
+		},
+		undo: func() {
 			*module = oldModule
 			restoreProfile(c.LaunchProfiles, name, oldProfile, hadProfile)
-			restoreStringMap(c.moduleSecrets, name, oldSecrets, hadSecrets)
-			if restoreErr := c.SaveToFile(c.persistencePath()); restoreErr != nil {
-				if writeWasCommitted(restoreErr) {
-					return errors.Join(err, fmt.Errorf("restore config durability after app secrets failure: %w", restoreErr))
-				}
-				*module = failedConfig
-				restoreProfile(c.LaunchProfiles, name, failedProfile, hadFailedProfile)
-				return errors.Join(err, fmt.Errorf("restore config after app secrets failure: %w", restoreErr))
-			}
-			return err
-		}
+		},
+		undoSecrets: func() { restoreStringMap(c.moduleSecrets, name, oldSecrets, hadSecrets) },
+	})
+}
+
+// configChange moves one change in memory back and forth. Secrets are separate:
+// they have a file of their own.
+type configChange struct {
+	redo, undo, undoSecrets func()
+}
+
+// saveChangeLocked writes a change that is already made in memory, the secrets
+// after the configuration. Memory always ends up as the files are, also when
+// one of the writes fails.
+func (c *Config) saveChangeLocked(secretsChanged bool, change configChange) error {
+	configErr := c.SaveToFile(c.persistencePath())
+	if configErr != nil && !writeWasCommitted(configErr) {
+		change.undo()
+		change.undoSecrets()
+		return configErr
 	}
-	return nil
+	if !secretsChanged {
+		return configErr
+	}
+	err := c.saveSecrets()
+	if err == nil {
+		return configErr
+	}
+	if configErr != nil {
+		if !writeWasCommitted(err) {
+			change.undoSecrets()
+		}
+		return errors.Join(configErr, fmt.Errorf("persist app secrets after committed config replacement: %w", err))
+	}
+	if writeWasCommitted(err) {
+		return err
+	}
+	change.undo()
+	change.undoSecrets()
+	if restoreErr := c.SaveToFile(c.persistencePath()); restoreErr != nil {
+		if writeWasCommitted(restoreErr) {
+			return errors.Join(err, fmt.Errorf("restore config durability after app secrets failure: %w", restoreErr))
+		}
+		change.redo()
+		return errors.Join(err, fmt.Errorf("restore config after app secrets failure: %w", restoreErr))
+	}
+	return err
 }
 
 func validateRuntimeCollections(args []string, env, secrets map[string]string) error {
