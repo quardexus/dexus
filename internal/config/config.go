@@ -81,17 +81,16 @@ func (m *Module) UnmarshalYAML(value *yaml.Node) error {
 				command = val.Value
 			case yaml.SequenceNode:
 				parts := make([]string, 0, len(val.Content))
-				for _, n := range val.Content {
+				for i, n := range val.Content {
 					if n.Kind == yaml.ScalarNode {
 						parts = append(parts, n.Value)
 					} else {
-						// Fallback to YAML rendering if element is non-scalar
-						// to avoid silent data loss
+						// An alias resolves to its text; anything else is no argument.
 						var rendered string
-						_ = n.Decode(&rendered)
-						if rendered != "" {
-							parts = append(parts, rendered)
+						if err := n.Decode(&rendered); err != nil {
+							return fmt.Errorf("command entry %d of module %q is not text (line %d)", i+1, aux.Name, n.Line)
 						}
+						parts = append(parts, rendered)
 					}
 				}
 				commandArgs = parts

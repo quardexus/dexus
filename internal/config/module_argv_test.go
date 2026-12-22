@@ -3,6 +3,7 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -73,4 +74,46 @@ func TestModuleRuntimeUpdatePersistsStructuredArgv(t *testing.T) {
 	if err := cfg.UpdateModuleRuntime("argv-module", ModuleRuntimeUpdate{Command: "wrong.exe", CommandArgs: []string{"different.exe"}}); err == nil {
 		t.Fatal("conflicting argv and command accepted")
 	}
+}
+
+// The next save would remove a lost argument from the file as well.
+func TestModuleCommandListLosesNoEntry(t *testing.T) {
+	load := func(t *testing.T, entries string) (*Config, error) {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "dexus.yml")
+		text := "server:\n  port: 33787\nmodules:\n  - name: demo\n    workdir: &empty \"\"\n    version: &version 1.2.3\n    command:\n" + entries
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := LoadFromFile(path)
+		raw, readErr := os.ReadFile(path)
+		if readErr != nil || string(raw) != text {
+			t.Fatalf("loading changed the file: %v\n%s", readErr, raw)
+		}
+		return cfg, err
+	}
+
+	for name, entry := range map[string]string{
+		"mapping": "      - --config: app.json\n",
+		"list":    "      - [--config, app.json]\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := load(t, "      - node\n      - server.js\n"+entry)
+			if err == nil {
+				t.Fatalf("loaded without the entry: %q", cfg.Modules[0].CommandArgs)
+			}
+			if !strings.Contains(err.Error(), `"demo"`) || !strings.Contains(err.Error(), "entry 3") || !strings.Contains(err.Error(), "line 10") {
+				t.Fatalf("the error does not point to the entry: %v", err)
+			}
+		})
+	}
+	t.Run("alias", func(t *testing.T) {
+		cfg, err := load(t, "      - node\n      - *version\n      - *empty\n      - last\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := cfg.Modules[0].CommandArgs, []string{"node", "1.2.3", "", "last"}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("command entries = %q, want %q", got, want)
+		}
+	})
 }
