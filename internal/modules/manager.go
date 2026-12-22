@@ -209,10 +209,10 @@ func (lw *lineWriter) Write(p []byte) (int, error) {
 
 // flush logs a last line that the module has not ended.
 func (lw *lineWriter) flush() {
-	if len(lw.buf) > 0 {
-		lw.instance.appendLog(strings.TrimRight(string(lw.buf), "\r"), lw.prefix)
-		lw.buf = nil
+	if line := strings.TrimRight(string(lw.buf), "\r"); line != "" {
+		lw.instance.appendLog(line, lw.prefix)
 	}
+	lw.buf = nil
 }
 
 // Manager manages the lifecycle of modules.

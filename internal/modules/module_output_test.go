@@ -233,10 +233,12 @@ func TestPartsOfALineAreLoggedAsOne(t *testing.T) {
 	}
 	writer.flush()
 	writer.flush()
-	if _, err := writer.Write([]byte("third\r")); err != nil {
-		t.Fatal(err)
+	for _, last := range []string{"third\r", "\r"} { // the second one has no text to log
+		if _, err := writer.Write([]byte(last)); err != nil {
+			t.Fatal(err)
+		}
+		writer.flush()
 	}
-	writer.flush()
 	var lines []string
 	for _, line := range instance.LogLines {
 		_, text, _ := strings.Cut(line, " ")
