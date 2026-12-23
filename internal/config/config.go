@@ -122,6 +122,8 @@ type ServerConfig struct {
 	Port              int       `yaml:"port"`
 	P2PDataDir        string    `yaml:"p2p_data_dir,omitempty"`
 	ModuleLeaseDir    string    `yaml:"module_lease_dir,omitempty"`
+	PlexusListen      string    `yaml:"plexus_listen,omitempty"` // host:port for other devices; empty keeps Plexus off
+	PlexusDir         string    `yaml:"plexus_dir,omitempty"`
 	InternalStart     int       `yaml:"internal_start,omitempty"`
 	InternalEnd       int       `yaml:"internal_end,omitempty"`
 	InternalPortRange PortRange `yaml:"internal_port_range,omitempty"`

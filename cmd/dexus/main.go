@@ -42,6 +42,14 @@ func main() {
 	noTUI := flag.Bool("no-tui", false, "Disable interactive TUI (plain log output)")
 	flag.Parse()
 
+	if flag.Arg(0) == "plexus" {
+		if err := plexusCommand(*configFile, flag.Args()[1:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	if *versionFlag {
 		fmt.Println(version.FullInfo())
 		os.Exit(0)
@@ -95,6 +103,12 @@ func main() {
 		// Silence Dexus own log output while TUI owns the screen.
 		engine.SetConsoleMode(true)
 		log.SetOutput(io.Discard)
+	}
+
+	if cfg.Server.PlexusListen != "" {
+		if err := openPlexus(engine, cfg); err != nil {
+			log.Printf("[ERROR] Plexus is off: %v", err)
+		}
 	}
 
 	// Start autostart modules after TUI mode is configured.

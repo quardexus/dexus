@@ -17,6 +17,7 @@
 │  • Reverse proxy (/v1/{module}/…)            │
 │  • Native & Docker module lifecycle manager  │
 │  • Signed P2P node mesh & blob store         │
+│  • Plexus: many devices as one               │
 └───────┬──────────────┬──────────────┬────────┘
         ▼              ▼              ▼
    Go / Rust       Node / Python   Docker
@@ -29,6 +30,7 @@
 - **Embeddable Go Packages**: reusable `server`, `dockerclient`, `consolekit`, and `consoleui` packages with zero external runtime daemon required.
 - **Offline Docker Container Delivery (`dockerclient`)**: discovers the user's existing Docker daemon, loads digest-checked offline image archives after the embedding host's archive check, enforces loopback ingress, journals ownership before daemon mutations, and preserves named data volumes across upgrades.
 - **Signed P2P Mesh**: every node signs its envelopes with a persistent Ed25519 node key whose fingerprint is its node ID, so one peer cannot speak for another.
+- **Plexus, many devices as one (`plexus`)**: contours of devices without a server in the middle. A device looks at and acts on the others, and goes on when the network breaks into parts; when the parts meet again, everyone has the same picture and no order was carried out twice. Off by default.
 - **Interactive Terminal Console**: built-in pseudographic TUI (`consoleui`) with opt-in handoff for modules declaring `console.mode: native`.
 
 ## Quick Start
@@ -72,6 +74,7 @@ Key exported packages:
 | Package | Purpose |
 | --- | --- |
 | `github.com/quardexus/dexus/server` | Embeddable HTTP gateway and module manager |
+| `github.com/quardexus/dexus/plexus` | Peer-to-peer contours of devices: orders, tasks, shared picture, models and files of other devices |
 | `github.com/quardexus/dexus/dockerclient` | Local Docker CLI/daemon discovery, offline image loading, and container lifecycle |
 | `github.com/quardexus/dexus/consolekit` | Shared terminal-handoff contract for native module TUIs |
 | `github.com/quardexus/dexus/consoleui` | Cross-platform Bubble Tea pseudographic module management console |
@@ -107,6 +110,31 @@ launch_profiles:
 - `${PORT}`, `${APP_DIR}`, and `${APP_NAME}` expand at launch; `PORT` is reserved and assigned by Dexus.
 - Secret environment variables are stored separately in owner-only `dexus.secrets.json` and remain write-only through the API.
 
+## Plexus: Many Devices as One
+
+Turn it on in the configuration; the other devices connect to this address:
+
+```yaml
+server:
+  plexus_listen: ":8017"
+```
+
+```bash
+dexus plexus create Home            # on the first device
+dexus plexus invite <contour>       # prints a one-time invitation for one device
+dexus plexus join plexus1:… Laptop  # on the second device; prints a code
+dexus plexus status                 # on the first: compare the code …
+dexus plexus admit <request>        # … and let the device in
+dexus plexus run <contour> <device id> modules.start '{"name":"example-service"}'
+```
+
+- Every device writes only its own signed journal, and devices send each other what the other side misses. Equal records give an equal picture, in whatever order they arrive.
+- A thing is changed only by the device it lives on. An order names the last state its author has seen; if something has changed since, nothing is executed and the author gets the news.
+- An order for a device that is away waits for it. A repeated order gets the first answer. An action that may or may not have happened is never repeated blindly.
+- A task is carried by one device at a time; if that device disappears, another one goes on from the last saved step.
+
+A program that embeds Dexus opens the node with `server.OpenPlexus` and gives it its own tools through the `plexus.Host` interface.
+
 ## HTTP API Summary
 
 - `GET /health` — gateway liveness check
@@ -116,6 +144,7 @@ launch_profiles:
 - `POST /v1/modules/{name}/stop` — stop a module
 - `PUT /v1/modules/{name}/autostart` — toggle module autostart
 - `GET /v1/p2p/status`, `GET /v1/p2p/ws`, `GET /v1/p2p/blobs/{sha256}` — P2P node status, WebSocket transport, and content-addressed blob fetch
+- `GET /v1/plexus/`, `POST /v1/plexus/…` — contours, devices, orders and tasks while Plexus is on
 - `ANY /v1/{module_name}/{path...}` — reverse proxy to the running module (prefix stripped before forwarding; strips the gateway `Authorization` header when `DEXUS_ADMIN_TOKEN` is set so modules authenticate their own APIs independently)
 - Module initialization channel: Dexus delivers runtime config over `POST /_dexus/init` with the per-launch `DEXUS_INIT_TOKEN` / `X-Dexus-Init-Token` secret header.
 
@@ -125,6 +154,8 @@ launch_profiles:
 - **Container image archives**: Dexus snapshots each archive, checks its SHA-256 against the module contract and hands the snapshot to the embedding host's verifier (`server.SetContainerArchiveVerifier`) before `docker load`. Without a verifier, container modules refuse to start.
 - **Module environment**: modules and their consoles inherit the environment of the engine without `DEXUS_ADMIN_TOKEN`; an embedding host names its own secrets with `server.HideEnvironment`.
 - **Signed P2P envelopes**: peers authenticate with persistent Ed25519 node keys and signed control envelopes; peer traffic cannot start, stop, or modify local modules.
+
+- **Plexus**: devices speak TLS 1.3 with their own Ed25519 keys and are let in by a one-time invitation and a code compared by a person. Records are encrypted with a key of the contour that changes when a device is removed. Rights are given per device: to order, to carry out, to lend models, to confirm, to read. What can cut a device off needs a confirmation on another device.
 
 ## Repository Layout
 
@@ -146,6 +177,7 @@ launch_profiles:
 │   ├── proxy/          # Module HTTP reverse proxy
 │   ├── version/        # Build version metadata
 │   └── winjob/         # Process trees on Windows
+├── plexus/             # Peer-to-peer contours of devices
 ├── server/             # High-level embeddable Dexus server
 ├── tests/              # Integration and cross-package test suites
 ├── dexus-example.yml   # Minimal gateway configuration

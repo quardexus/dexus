@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -28,6 +29,7 @@ import (
 	"github.com/quardexus/dexus/internal/p2p"
 	"github.com/quardexus/dexus/internal/proxy"
 	"github.com/quardexus/dexus/internal/version"
+	"github.com/quardexus/dexus/plexus"
 )
 
 type Server struct {
@@ -39,6 +41,8 @@ type Server struct {
 	p2pConfig     p2p.NodeConfig
 	p2pNode       *p2p.Node
 	p2pClosed     bool
+	plexus        atomic.Pointer[plexus.Node]
+	plexusHTTP    atomic.Bool
 }
 
 // p2pCloseTimeout bounds the wait for peers that do not answer a close.
@@ -189,6 +193,7 @@ func (s *Server) setupRoutes() {
 			p2pGrp.GET("/status", s.handleP2PStatus)
 			p2pGrp.GET("/blobs/:sha256", s.handleP2PBlob)
 		}
+		v1.Any("/plexus/*path", s.handlePlexus)
 	}
 	s.router.GET("/health", s.handleHealth)
 	s.router.NoRoute(gin.WrapH(s.proxy))
@@ -338,7 +343,16 @@ func loopbackRequestHost(hostPort string) bool {
 // than forwarded to a module.
 func adminControlRoute(path string) bool {
 	return path == "/v1/info" || path == "/v1/modules" || path == "/v1/p2p/status" ||
-		strings.HasPrefix(path, "/v1/modules/")
+		strings.HasPrefix(path, "/v1/modules/") || strings.HasPrefix(path, "/v1/plexus/")
+}
+
+func (s *Server) handlePlexus(c *gin.Context) {
+	node := s.plexus.Load()
+	if node == nil || !s.plexusHTTP.Load() {
+		c.JSON(http.StatusNotFound, gin.H{"error": "plexus is off on this device"})
+		return
+	}
+	http.StripPrefix("/v1/plexus", node.Handler()).ServeHTTP(c.Writer, c.Request)
 }
 
 func (s *Server) handleInfo(c *gin.Context) {
@@ -465,7 +479,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.router.ServeHTTP(w, r)
 }
 
-// Shutdown stops all modules and meanwhile closes the P2P connections.
+// Shutdown closes Plexus, stops all modules and meanwhile closes the P2P connections.
 func (s *Server) Shutdown() {
 	peersClosed := make(chan struct{})
 	go func() {
@@ -473,6 +487,7 @@ func (s *Server) Shutdown() {
 		s.closeP2P()
 	}()
 	timeout := time.After(p2pCloseTimeout)
+	s.ClosePlexus()
 	s.moduleManager.Shutdown()
 	select {
 	case <-peersClosed:
@@ -489,6 +504,25 @@ func (s *Server) closeP2P() {
 		node.Close()
 	}
 }
+
+// ClosePlexus stops the peer-to-peer node.
+func (s *Server) ClosePlexus() {
+	if node := s.plexus.Swap(nil); node != nil {
+		node.Close()
+	}
+}
+
+// SetPlexus hands the peer-to-peer node to the server, which closes it before
+// the modules: other devices must not act on a server that is going down.
+// manage opens its management interface at /v1/plexus; an embedding
+// application serves it behind its own checks instead.
+func (s *Server) SetPlexus(node *plexus.Node, manage bool) {
+	s.plexusHTTP.Store(manage)
+	s.plexus.Store(node)
+}
+
+// Plexus returns the running peer-to-peer node, or nil.
+func (s *Server) Plexus() *plexus.Node { return s.plexus.Load() }
 
 func (s *Server) handleP2PStatus(c *gin.Context) {
 	node, err := s.ensureP2PNode()
