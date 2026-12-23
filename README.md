@@ -66,7 +66,7 @@ curl http://127.0.0.1:33787/v1/info
 ### Use as a Go Dependency
 
 ```bash
-go get github.com/quardexus/dexus@v0.3.16
+go get github.com/quardexus/dexus@v0.4.0
 ```
 
 Key exported packages:
@@ -181,7 +181,7 @@ A program that embeds Dexus opens the node with `server.OpenPlexus` and gives it
 ├── server/             # High-level embeddable Dexus server
 ├── tests/              # Integration and cross-package test suites
 ├── dexus-example.yml   # Minimal gateway configuration
-├── version.json        # Release version metadata (0.3.16)
+├── version.json        # Release version metadata (0.4.0)
 └── Makefile            # Build, format, vet, and test targets
 ```
 
